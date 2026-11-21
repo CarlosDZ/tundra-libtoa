@@ -30,6 +30,9 @@ OBJS = $(SRCS:src/%.c=$(BUILD)/%.o)
 DEPS = $(OBJS:.o=.d)
 
 TARGET = $(BUILD)/$(SONAME)
+CLI = $(BUILD)/toa
+
+all: $(TARGET) $(CLI)
 
 $(TARGET): $(OBJS)
 	$(CC) $(CFLAGS) $(LDFLAGS) $(TUNDRA_SO) -o $@ $(OBJS) $(TUNDRA_LIBS)
@@ -40,6 +43,10 @@ $(BUILD)/%.o: src/%.c
 	$(CC) $(TUNDRA_STD) $(CPPFLAGS) $(CFLAGS) $(TUNDRA_PIC) $(TUNDRA_INC) $(TUNDRA_DEFS) -MMD -MP -c $< -o $@
 
 -include $(DEPS)
+
+$(CLI): cli/toa.c include/tundra/toa.h $(TARGET)
+	$(CC) $(TUNDRA_STD) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -Iinclude -D_GNU_SOURCE \
+		-o $@ cli/toa.c -L$(BUILD) -ltundra-toa $(TUNDRA_LIBS)
 
 $(OBJS): Makefile metapkg
 
@@ -65,23 +72,32 @@ $(TEST_BUILD)/abi/t-link: tests/abi/t-link.c tests/unit/test.h $(TARGET)
 		-L$(BUILD) -Wl,-rpath,$(CURDIR)/$(BUILD) -ltundra-toa \
 		$(TUNDRA_LIBS) $(TEST_RPATH)
 
-check: check-unit $(TEST_BUILD)/abi/t-link
+$(TEST_BUILD)/tools/mkpng: tests/tools/mkpng.c tests/unit/png-encode.h
+	@mkdir -p $(dir $@)
+	$(CC) $(TUNDRA_STD) $(CFLAGS) -Itests/unit -o $@ $<
+
+CLI_ENV = LD_LIBRARY_PATH=$(CURDIR)/$(BUILD)$(if $(CONF_BUILD),:$(CONF_BUILD))
+
+check: check-unit $(TEST_BUILD)/abi/t-link $(CLI) $(TEST_BUILD)/tools/mkpng
 	@echo "# $(TEST_BUILD)/abi/t-link"; $(TEST_ENV) $(TEST_BUILD)/abi/t-link $(VERSION)
 	@sh tests/abi/symbols.sh $(TARGET)
+	@echo "# tests/cli/t-toa.sh"; $(CLI_ENV) sh tests/cli/t-toa.sh $(VERSION)
 
-.PHONY: install uninstall clean check check-unit
+.PHONY: all install uninstall clean check check-unit
 
 PREFIX ?= /usr
 DESTDIR ?=
 NAME = tundra-libtoa
 
-install: $(TARGET)
+install: $(TARGET) $(CLI)
+	install -Dm755 $(CLI) $(DESTDIR)$(PREFIX)/bin/toa
 	install -Dm755 $(TARGET) $(DESTDIR)$(PREFIX)/lib/$(SONAME)
 	ln -sf $(SONAME) $(DESTDIR)$(PREFIX)/lib/$(LIB)
 	install -Dm644 include/tundra/toa.h $(DESTDIR)$(PREFIX)/include/tundra/toa.h
 	install -Dm644 LICENSE $(DESTDIR)$(PREFIX)/share/licenses/$(NAME)/LICENSE
 
 uninstall:
+	rm -f $(DESTDIR)$(PREFIX)/bin/toa
 	rm -f $(DESTDIR)$(PREFIX)/lib/$(SONAME) $(DESTDIR)$(PREFIX)/lib/$(LIB)
 	rm -f $(DESTDIR)$(PREFIX)/include/tundra/toa.h
 	rm -rf $(DESTDIR)$(PREFIX)/share/licenses/$(NAME)

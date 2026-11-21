@@ -7,7 +7,7 @@ A drawing is a palette, 8x8 tiles stored once and a map of those tiles; its
 animations change cells of the map and palette entries. The library reads a
 `.toa` in place, without allocating or copying: after `ttoa_open` has checked
 it, every index in it is in range. It also compiles `.toas` sources, written by
-hand, into `.toa` files.
+hand, into `.toa` files; the `toa` command does it from the terminal.
 
 ## Requirements
 
@@ -37,6 +37,19 @@ Link with `-ltundra-toa`.
 | `ttoa_compile` | Compiles a `.toas` into a `.toa`, allocated; `0`, or `-1` with an error that names the line. A function of the caller reads the PNGs it names |
 | `ttoa_tile`, `ttoa_pixel` | Inline: a tile, and the palette entry of one of its pixels |
 | `ttoa_version` | Version of the library |
+
+## The toa command
+
+```
+toa build pinguino.toas            # writes pinguino.toa next to it
+toa build pinguino.toas -o x.toa
+toa info pinguino.toa              # size, tiles, palette, animations
+toa --version
+```
+
+The PNGs of a source are found from its folder. The output is written whole or
+not at all. Exits with 0; 2 for a source or a `.toa` that is not valid, or wrong
+arguments; 1 for a file that cannot be read or written.
 
 ## The .toa format
 
@@ -126,12 +139,13 @@ make check
 make install
 ```
 
-Installs `libtundra-toa.so.0`, the `libtundra-toa.so` link and
+Installs `toa`, `libtundra-toa.so.0`, the `libtundra-toa.so` link and
 `<tundra/toa.h>`. `make check` runs the unit tests with ASan and UBSan, a
 program linked to the shared library and the list of exported symbols
 (`tests/abi/symbols`). The unit tests also cut a `.toa` at every length and
-flip every bit of it, and change every byte of a `.toas`: each one is opened,
-compiled or refused without reading outside its buffer.
+flip every bit of it, and change every byte of a `.toas` and of a PNG: each one
+is opened, compiled or refused without reading outside its buffer. A shell
+script runs the command.
 
 A built checkout of tundra-libconf next to this one, `../tundra-libconf`, is
 used instead of the installed library. wuffs is included as `<wuffs-v0.4.c>`.

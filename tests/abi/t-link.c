@@ -35,7 +35,8 @@ int main(int argc, char **argv) {
 	CHECK(ttoa_open(buf, len, &r) == 0 && r.map[0] == map[0] &&
 	          ttoa_pixel(ttoa_tile(&r, 1), r.bpp, 0, 0) == 1,
 	      "and opened, with its tile and its pixels");
-	CHECK(ttoa_compile(src, sizeof(src) - 1, &cbuf, &clen, err) == 0 &&
+	CHECK(ttoa_compile(src, sizeof(src) - 1, NULL, NULL, &cbuf, &clen, err) ==
+	              0 &&
 	          ttoa_open(cbuf, clen, &r) == 0 && r.bpp == 1 && r.ntiles == 0,
 	      "a source is compiled through the shared library");
 	free(cbuf);

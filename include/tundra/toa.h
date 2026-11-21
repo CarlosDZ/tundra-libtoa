@@ -89,8 +89,10 @@ size_t ttoa_size(const struct ttoa *t);
 
 int ttoa_write(struct ttoa *t, void *buf, size_t len);
 
-int ttoa_compile(const char *src, size_t len, void **toa, size_t *toa_len,
-                 char *err);
+typedef void *(*ttoa_load_fn)(void *ctx, const char *path, size_t *len);
+
+int ttoa_compile(const char *src, size_t len, ttoa_load_fn load, void *ctx,
+                 void **toa, size_t *toa_len, char *err);
 
 static inline const uint8_t *ttoa_tile(const struct ttoa *t, int i) {
 	return t->tiles + (size_t)(i - 1) * 8 * t->bpp;

@@ -12,6 +12,8 @@ hand, into `.toa` files.
 ## Requirements
 
 - tundra-libconf, which reads the `.toas`.
+- wuffs, to build: its PNG decoder, compiled in, reads the pictures a `.toas`
+  takes from PNG files.
 
 ## Usage
 
@@ -32,7 +34,7 @@ Link with `-ltundra-toa`.
 | `ttoa_open` | Checks a whole `.toa` and points a `struct ttoa` into it; `0`, or `-1` with `err` |
 | `ttoa_size` | Bytes of the `.toa` of a `struct ttoa` |
 | `ttoa_write` | Writes a `struct ttoa`, its sections in arrays of the caller, and checks the result as `ttoa_open` does |
-| `ttoa_compile` | Compiles a `.toas` into a `.toa`, allocated; `0`, or `-1` with an error that names the line |
+| `ttoa_compile` | Compiles a `.toas` into a `.toa`, allocated; `0`, or `-1` with an error that names the line. A function of the caller reads the PNGs it names |
 | `ttoa_tile`, `ttoa_pixel` | Inline: a tile, and the palette entry of one of its pixels |
 | `ttoa_version` | Version of the library |
 
@@ -73,13 +75,23 @@ size = 16 16
 palette {
 	. = clear
 	k = 101820
-	a = accent
+	a = accent ff9900
 	t = color4 128
 }
 
 base {
 	row = .....kkkkkk.....
 	# … one row per line, 16 in all
+}
+
+anim {
+	name = walk
+}
+
+frame {
+	ms = 120
+	png = penguin.png
+	at = 16 0
 }
 
 anim {
@@ -96,8 +108,9 @@ frame {
 | Part | |
 |------|-|
 | `size` | Width and height in pixels |
-| `palette` | A character per color: `clear` (entry 0), an RGB in 6 hex digits, `color0` to `color15`, or a named color of the theme; then an alpha of 0 to 255, 255 if none. A word made only of hex digits is an RGB |
-| `base`, `frame` | A whole picture: one `row` per line of pixels, or none to repeat the previous picture (for the base, all clear). A `frame` has its `ms`, and `set` changes a color in that frame only |
+| `palette` | A character per color: `clear` (entry 0), an RGB in 6 hex digits, `color0` to `color15`, or a named color of the theme; then an alpha of 0 to 255, 255 if none; then, for a color of the theme, the RGB it is painted with in a PNG. A word made only of hex digits is an RGB |
+| `base`, `frame` | A whole picture: one `row` per line of pixels; a zone of a PNG as big as the drawing, `png` and `at` (its top left corner, `0 0` if none); or nothing, to repeat the previous picture (for the base, all clear). A `frame` has its `ms`, and `set` changes a color in that frame only |
+| PNG pixels | Alpha 0 is clear. Any other pixel takes the entry of its RGB, whatever its alpha: a fixed color by its own RGB, a color of the theme by the one written after it. An RGB out of the palette, or of two entries, is an error |
 | `anim` | `name`, and `loop = yes` to repeat; without it, the last frame stays. Its frames are the `frame` blocks after it, up to the next `anim` |
 
 The compiler picks the bits per pixel from the number of colors, stores each
@@ -121,7 +134,7 @@ flip every bit of it, and change every byte of a `.toas`: each one is opened,
 compiled or refused without reading outside its buffer.
 
 A built checkout of tundra-libconf next to this one, `../tundra-libconf`, is
-used instead of the installed library.
+used instead of the installed library. wuffs is included as `<wuffs-v0.4.c>`.
 
 The soname changes when a released function or struct does.
 

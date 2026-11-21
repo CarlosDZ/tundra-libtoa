@@ -1,4 +1,5 @@
 #include "compile.c"
+#include "png.c"
 #include "test.h"
 #include "toa.c"
 
@@ -38,6 +39,14 @@ static void add_rows(void) {
 	}
 }
 
+static void wave_row(int y, char row[25]) {
+	memcpy(row, base_rows[y], 25);
+	if (y < 8)
+		memcpy(row, base_rows[y] + 8, 8);
+	else
+		row[0] = row[1] = '.';
+}
+
 static void sample(void) {
 	src_len = 0;
 	add("# sample\nsize = 24 9\n\npalette {\n\t. = clear\n\tk = 101820\n"
@@ -47,13 +56,9 @@ static void sample(void) {
 	    "}\n\nframe {\n\tms = 50\n\tset = k ff0000\n}\n\nanim {\n"
 	    "\tname = wave\n}\n\nframe {\n\tms = 200\n");
 	for (int y = 0; y < 9; y++) {
-		char row[32];
+		char row[25];
 
-		memcpy(row, base_rows[y], 25);
-		if (y < 8)
-			memcpy(row, base_rows[y] + 8, 8);
-		else
-			row[0] = row[1] = '.';
+		wave_row(y, row);
 		add("\trow = ");
 		add(row);
 		add("\n");
@@ -61,12 +66,144 @@ static void sample(void) {
 	add("}\n");
 }
 
+static void sample_png(void) {
+	src_len = 0;
+	add("# sample\nsize = 24 9\n\npalette {\n\t. = clear\n\tk = 101820\n"
+	    "\tw = f0f0f0\n\ta = accent ff9900\n\tt = color4 128 00ff00\n}\n\n"
+	    "base {\n\tpng = sheet.png\n}\n\nanim {\n\tname = blink\n\tloop = "
+	    "yes\n}\n\nframe {\n\tms = 100\n}\n\nframe {\n\tms = 50\n\tset = k "
+	    "ff0000\n}\n\nanim {\n\tname = wave\n}\n\nframe {\n\tms = 200\n"
+	    "\tpng = sheet.png\n\tat = 24 0\n}\n");
+}
+
+static uint8_t sheet[4096], bad[4096];
+static size_t sheet_len, bad_len;
+static int loads;
+
+static void be32(uint8_t *p, uint32_t v) {
+	p[0] = (uint8_t)(v >> 24);
+	p[1] = (uint8_t)(v >> 16);
+	p[2] = (uint8_t)(v >> 8);
+	p[3] = (uint8_t)v;
+}
+
+static uint32_t crc32_of(const uint8_t *p, size_t n) {
+	uint32_t c = 0xffffffffu;
+
+	for (size_t i = 0; i < n; i++) {
+		c ^= p[i];
+		for (int k = 0; k < 8; k++)
+			c = (c >> 1) ^ (0xedb88320u & (0u - (c & 1)));
+	}
+	return ~c;
+}
+
+static size_t chunk(uint8_t *out, const char *type, const uint8_t *data,
+                    uint32_t n) {
+	be32(out, n);
+	memcpy(out + 4, type, 4);
+	if (n)
+		memcpy(out + 8, data, n);
+	be32(out + 8 + n, crc32_of(out + 4, n + 4));
+	return n + 12;
+}
+
+static size_t png_encode(uint8_t *out, int w, int h, const uint8_t *rgba) {
+	static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
+	uint8_t ihdr[13] = {0}, z[4096];
+	uint32_t raw = (uint32_t)h * (1 + (uint32_t)w * 4), a = 1, b = 0;
+	size_t n = 8, k = 0;
+
+	memcpy(out, sig, 8);
+	be32(ihdr, (uint32_t)w);
+	be32(ihdr + 4, (uint32_t)h);
+	ihdr[8] = 8;
+	ihdr[9] = 6;
+	n += chunk(out + n, "IHDR", ihdr, 13);
+	z[k++] = 0x78;
+	z[k++] = 0x01;
+	z[k++] = 1;
+	z[k++] = (uint8_t)raw;
+	z[k++] = (uint8_t)(raw >> 8);
+	z[k++] = (uint8_t)~raw;
+	z[k++] = (uint8_t)(~raw >> 8);
+	for (int y = 0; y < h; y++)
+		for (int x = -1; x < w * 4; x++) {
+			uint8_t v = x < 0 ? 0 : rgba[(size_t)y * w * 4 + (size_t)x];
+
+			z[k++] = v;
+			a = (a + v) % 65521;
+			b = (b + a) % 65521;
+		}
+	be32(z + k, b << 16 | a);
+	k += 4;
+	n += chunk(out + n, "IDAT", z, (uint32_t)k);
+	n += chunk(out + n, "IEND", NULL, 0);
+	return n;
+}
+
+static void paint(uint8_t *p, char c) {
+	static const struct {
+		char c;
+		uint8_t rgba[4];
+	} colors[] = {
+	    {'.', {0, 0, 0, 0}},
+	    {'k', {0x10, 0x18, 0x20, 255}},
+	    {'w', {0xf0, 0xf0, 0xf0, 255}},
+	    {'a', {0xff, 0x99, 0x00, 255}},
+	    {'t', {0x00, 0xff, 0x00, 128}},
+	};
+
+	for (size_t i = 0; i < sizeof(colors) / sizeof(colors[0]); i++)
+		if (colors[i].c == c)
+			memcpy(p, colors[i].rgba, 4);
+}
+
+static void make_sheets(void) {
+	static uint8_t rgba[9][48][4];
+	static const uint8_t odd[4] = {0x12, 0x34, 0x56, 255};
+
+	for (int y = 0; y < 9; y++) {
+		char wave[25];
+
+		wave_row(y, wave);
+		for (int x = 0; x < 24; x++) {
+			paint(rgba[y][x], base_rows[y][x]);
+			paint(rgba[y][24 + x], wave[x]);
+		}
+	}
+	sheet_len = png_encode(sheet, 48, 9, &rgba[0][0][0]);
+	memcpy(rgba[0][5], odd, 4);
+	bad_len = png_encode(bad, 48, 9, &rgba[0][0][0]);
+}
+
+static void *load(void *ctx, const char *path, size_t *len) {
+	const int *flip = ctx;
+	int is_bad = !strcmp(path, "bad.png"), is_cut = !strcmp(path, "cut.png");
+	size_t n = is_bad ? bad_len : is_cut ? sheet_len / 2 : sheet_len;
+	uint8_t *p;
+
+	if (!is_bad && !is_cut && strcmp(path, "sheet.png"))
+		return NULL;
+	loads++;
+	p = malloc(n);
+	memcpy(p, is_bad ? bad : sheet, n);
+	if (flip && *flip >= 0)
+		p[*flip] ^= 0x55;
+	*len = n;
+	return p;
+}
+
+static ttoa_load_fn loader = load;
+static void *loader_ctx;
+static void (*make_src)(void) = sample;
+
 static int compile(const char *s, struct ttoa *t, void **buf) {
 	size_t len;
 
 	*buf = NULL;
 	err[0] = '\0';
-	if (ttoa_compile(s, strlen(s), buf, &len, err) < 0)
+	if (ttoa_compile(s, strlen(s), loader, loader_ctx, buf, &len, err) < 0)
 		return -1;
 	return ttoa_open(*buf, len, t);
 }
@@ -130,7 +267,7 @@ static int fails(const char *line, const char *with, int at) {
 	int r;
 	char want[16];
 
-	sample();
+	make_src();
 	p = strstr(src, line);
 	if (!p)
 		return 0;
@@ -222,10 +359,78 @@ static void test_noise(void) {
 	      "a byte changed anywhere compiles to a valid file, or is refused");
 }
 
+static void test_png(void) {
+	void *a = NULL, *b = NULL;
+	size_t alen = 0, blen = 0;
+
+	sample();
+	CHECK(ttoa_compile(src, src_len, load, NULL, &a, &alen, err) == 0, "rows");
+	sample_png();
+	loads = 0;
+	CHECK(ttoa_compile(src, src_len, load, NULL, &b, &blen, err) == 0 &&
+	          alen == blen && !memcmp(a, b, alen),
+	      "a drawing from a PNG is the same as from its rows");
+	CHECK(loads == 1, "a PNG named twice is read once");
+	free(a);
+	free(b);
+	make_src = sample_png;
+	CHECK(fails("\tpng = sheet.png\n}", "\tpng = bad.png\n}", 13) &&
+	          strstr(err, "pixel 5 0: 123456 not in the palette"),
+	      "a pixel out of the palette is refused, and named");
+	CHECK(fails("\tw = f0f0f0", "\tw = f0f0f0\n\ts = 101820 128", 14) &&
+	          strstr(err, "two colors"),
+	      "a pixel of two colors of the palette is refused");
+	CHECK(fails("\tpng = sheet.png\n}", "\tpng = cut.png\n}", 13),
+	      "a cut PNG is refused");
+	CHECK(fails("\tpng = sheet.png\n}", "\tpng = none.png\n}", 13) &&
+	          strstr(err, "cannot read"),
+	      "a PNG that cannot be read is refused");
+	CHECK(fails("\tat = 24 0", "\tat = 25 0", 36) && strstr(err, "past"),
+	      "a zone past the PNG is refused");
+	CHECK(fails("\tat = 24 0", "\tat = 24", 37), "at takes x and y");
+	CHECK(fails("\tpng = sheet.png\n}", "\tat = 0 0\n}", 13),
+	      "at without png is refused");
+	CHECK(fails("\tpng = sheet.png\n}",
+	            "\tpng = sheet.png\n\trow = ........................\n}", 13),
+	      "rows and png together are refused");
+	CHECK(fails("\tk = 101820", "\tk = 101820 ff9900", 6),
+	      "a fixed color takes no other RGB");
+	loader = NULL;
+	CHECK(fails("\tms = 100", "\tms = 100", 13) && strstr(err, "cannot read"),
+	      "without a loader, a PNG cannot be read");
+	loader = load;
+	make_src = sample;
+}
+
+static void test_png_noise(void) {
+	int refused = 0, unopened = 0, flip;
+
+	sample_png();
+	loader_ctx = &flip;
+	for (flip = 0; flip < (int)sheet_len; flip++) {
+		struct ttoa t;
+		void *buf;
+
+		if (compile(src, &t, &buf) < 0) {
+			if (buf)
+				unopened++;
+			else
+				refused++;
+		}
+		free(buf);
+	}
+	loader_ctx = NULL;
+	CHECK(refused > 0 && unopened == 0,
+	      "a byte changed anywhere in a PNG is read or refused");
+}
+
 int main(void) {
 	make_rows();
+	make_sheets();
 	test_sample();
 	test_errors();
 	test_noise();
+	test_png();
+	test_png_noise();
 	return test_summary();
 }

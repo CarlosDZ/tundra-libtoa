@@ -8,7 +8,14 @@
 #include <tundra/toa.h>
 
 #define NSLOT 32768
+#define NMATCH 512
 #define NTOK 4
+
+struct png {
+	char path[TCONF_VALUE_MAX];
+	uint8_t *rgba;
+	uint32_t w, h;
+};
 
 struct frame {
 	int ms;
@@ -32,6 +39,15 @@ struct cc {
 	int index[256];
 	int clear;
 	struct ttoa_color pal[256];
+	uint32_t key[256];
+	uint8_t keyed[256];
+	uint32_t match_rgb[NMATCH];
+	int match_entry[NMATCH];
+	int match_ready;
+	ttoa_load_fn load;
+	void *ctx;
+	struct png pngs[TCONF_BLOCKS_MAX];
+	int npngs;
 	uint8_t *px;
 	uint8_t (*tiles)[64];
 	int ntiles;
@@ -135,11 +151,14 @@ static int parse_rgb(const char *s, uint32_t *rgb) {
 }
 
 static int parse_color(struct cc *cc, int line, char tok[][TCONF_VALUE_MAX],
-                       int n, int in_palette, struct ttoa_color *c) {
+                       int n, int in_palette, struct ttoa_color *c,
+                       uint32_t *key, int *keyed) {
 	uint32_t rgb;
-	int alpha = 255, term;
+	int alpha = 255, term, i;
 
 	memset(c, 0, sizeof(*c));
+	if (keyed)
+		*keyed = 0;
 	if (n == 0)
 		return err_at(cc, line, "color missing");
 	if (!strcmp(tok[0], "clear")) {
@@ -152,6 +171,10 @@ static int parse_color(struct cc *cc, int line, char tok[][TCONF_VALUE_MAX],
 		c->r = (uint8_t)(rgb >> 16);
 		c->g = (uint8_t)(rgb >> 8);
 		c->b = (uint8_t)rgb;
+		if (keyed) {
+			*key = rgb;
+			*keyed = 1;
+		}
 	} else if (hex_only(tok[0])) {
 		return err_at(cc, line, "color %s: not 6 hex digits", tok[0]);
 	} else if (!strncmp(tok[0], "color", 5) &&
@@ -167,8 +190,14 @@ static int parse_color(struct cc *cc, int line, char tok[][TCONF_VALUE_MAX],
 	} else {
 		return err_at(cc, line, "color %s: invalid", tok[0]);
 	}
-	if (n > 2 || (n == 2 && !parse_uint(tok[1], 255, &alpha)))
-		return err_at(cc, line, "after the color, only an alpha of 0 to 255");
+	i = n > 1 && parse_uint(tok[1], 255, &alpha) ? 2 : 1;
+	if (keyed && c->kind != TTOA_FIXED && i < n && parse_rgb(tok[i], key)) {
+		*keyed = 1;
+		i++;
+	}
+	if (i < n)
+		return err_at(cc, line, "%s: not an alpha of 0 to 255%s", tok[i],
+		              keyed && c->kind != TTOA_FIXED ? " or an RGB" : "");
 	c->alpha = (uint8_t)alpha;
 	return 0;
 }
@@ -176,6 +205,8 @@ static int parse_color(struct cc *cc, int line, char tok[][TCONF_VALUE_MAX],
 static int read_palette(struct cc *cc, int b) {
 	char tok[NTOK][TCONF_VALUE_MAX];
 	struct ttoa_color c;
+	uint32_t key = 0;
+	int keyed;
 
 	for (int i = 0; i < cc->g->n; i++) {
 		const struct tconf_item *it = &cc->g->items[i];
@@ -190,7 +221,7 @@ static int read_palette(struct cc *cc, int b) {
 			return err_at(cc, it->line, "%c repeated", ch);
 		if ((n = tokens(it->value, tok)) < 0)
 			return err_at(cc, it->line, "too many words");
-		r = parse_color(cc, it->line, tok, n, 1, &c);
+		r = parse_color(cc, it->line, tok, n, 1, &c, &key, &keyed);
 		if (r < 0)
 			return -1;
 		if (r == 1) {
@@ -203,6 +234,8 @@ static int read_palette(struct cc *cc, int b) {
 		if (cc->npal == 256)
 			return err_at(cc, it->line, "more than 256 colors");
 		cc->pal[cc->npal] = c;
+		cc->key[cc->npal] = key;
+		cc->keyed[cc->npal] = (uint8_t)keyed;
 		cc->index[ch] = cc->npal++;
 	}
 	return 0;
@@ -316,12 +349,97 @@ static int read_set(struct cc *cc, const struct tconf_item *it, struct frame *f,
 		return err_at(cc, it->line, "clear cannot change");
 	if (seen[e]++)
 		return err_at(cc, it->line, "%c set twice", tok[0][0]);
-	return parse_color(cc, it->line, tok + 1, n - 1, 0, &f->pal[e]);
+	return parse_color(cc, it->line, tok + 1, n - 1, 0, &f->pal[e], NULL, NULL);
+}
+
+static uint32_t match_slot(uint32_t rgb) {
+	return (rgb * 2654435761u) >> (32 - 9) & (NMATCH - 1);
+}
+
+static void build_match(struct cc *cc) {
+	for (int e = 1; e < cc->npal; e++) {
+		uint32_t s = match_slot(cc->key[e]);
+
+		if (!cc->keyed[e])
+			continue;
+		while (cc->match_rgb[s] && cc->match_rgb[s] != cc->key[e] + 1)
+			s = (s + 1) & (NMATCH - 1);
+		cc->match_entry[s] = cc->match_rgb[s] ? -2 : e;
+		cc->match_rgb[s] = cc->key[e] + 1;
+	}
+	cc->match_ready = 1;
+}
+
+static int match(const struct cc *cc, uint32_t rgb) {
+	for (uint32_t s = match_slot(rgb); cc->match_rgb[s];
+	     s = (s + 1) & (NMATCH - 1))
+		if (cc->match_rgb[s] == rgb + 1)
+			return cc->match_entry[s];
+	return -1;
+}
+
+static const struct png *load_png(struct cc *cc, const struct tconf_item *it) {
+	struct png *p = &cc->pngs[cc->npngs];
+	const char *e;
+	void *data;
+	size_t len = 0;
+
+	for (int i = 0; i < cc->npngs; i++)
+		if (!strcmp(cc->pngs[i].path, it->value))
+			return &cc->pngs[i];
+	if (!cc->load || !(data = cc->load(cc->ctx, it->value, &len))) {
+		err_at(cc, it->line, "png %s: cannot read it", it->value);
+		return NULL;
+	}
+	e = toa_png_decode(data, len, &p->rgba, &p->w, &p->h);
+	free(data);
+	if (e) {
+		err_at(cc, it->line, "png %s: %s", it->value, e);
+		return NULL;
+	}
+	memcpy(p->path, it->value, strlen(it->value) + 1);
+	cc->npngs++;
+	return p;
+}
+
+static int read_png(struct cc *cc, const struct tconf_item *png,
+                    const struct tconf_item *at) {
+	char tok[NTOK][TCONF_VALUE_MAX];
+	const struct png *p;
+	int x0 = 0, y0 = 0;
+
+	if (at && (tokens(at->value, tok) != 2 || !parse_uint(tok[0], 65535, &x0) ||
+	           !parse_uint(tok[1], 65535, &y0)))
+		return err_at(cc, at->line, "at: x and y");
+	if (!(p = load_png(cc, png)))
+		return -1;
+	if ((uint32_t)x0 + (uint32_t)cc->w > p->w ||
+	    (uint32_t)y0 + (uint32_t)cc->h > p->h)
+		return err_at(cc, png->line, "png %s: %dx%d at %d %d is past its %ux%u",
+		              png->value, cc->w, cc->h, x0, y0, p->w, p->h);
+	if (!cc->match_ready)
+		build_match(cc);
+	for (int y = 0; y < cc->h; y++)
+		for (int x = 0; x < cc->w; x++) {
+			const uint8_t *q =
+			    p->rgba + ((size_t)(y0 + y) * p->w + (size_t)(x0 + x)) * 4;
+			uint32_t rgb = (uint32_t)q[0] << 16 | (uint32_t)q[1] << 8 | q[2];
+			int e = q[3] ? match(cc, rgb) : 0;
+
+			if (e < 0)
+				return err_at(cc, png->line, "png %s: pixel %d %d: %06x %s",
+				              png->value, x0 + x, y0 + y, rgb,
+				              e == -1 ? "not in the palette"
+				                      : "is two colors of the palette");
+			cc->px[y * cc->w + x] = (uint8_t)e;
+		}
+	return 0;
 }
 
 static int read_frame(struct cc *cc, int b, const struct frame *prev,
                       struct frame *f) {
 	const struct tconf_block *bl = &cc->g->blocks[b];
+	const struct tconf_item *png = NULL, *at = NULL;
 	uint8_t seen[256] = {0};
 	int rows = 0;
 
@@ -343,12 +461,23 @@ static int read_frame(struct cc *cc, int b, const struct frame *prev,
 		} else if (prev && !strcmp(it->key, "set")) {
 			if (read_set(cc, it, f, seen) < 0)
 				return -1;
+		} else if (!strcmp(it->key, "png") && !png) {
+			png = it;
+		} else if (!strcmp(it->key, "at") && !at) {
+			at = it;
 		} else {
-			return err_at(cc, it->line, "unknown key %s", it->key);
+			return err_at(cc, it->line, "unknown or repeated key %s", it->key);
 		}
 	}
 	if (prev && !f->ms)
 		return err_at(cc, bl->line, "ms missing");
+	if (at && !png)
+		return err_at(cc, at->line, "at without png");
+	if (png && rows)
+		return err_at(cc, png->line, "rows and png together");
+	if (png)
+		return read_png(cc, png, at) < 0 ? -1
+		                                 : map_picture(cc, png->line, f->map);
 	if (rows == 0) {
 		if (prev)
 			memcpy(f->map, prev->map,
@@ -599,8 +728,8 @@ out:
 	return r;
 }
 
-TTOA_API int ttoa_compile(const char *src, size_t len, void **toa,
-                          size_t *toa_len, char *err) {
+TTOA_API int ttoa_compile(const char *src, size_t len, ttoa_load_fn load,
+                          void *ctx, void **toa, size_t *toa_len, char *err) {
 	struct cc *cc = calloc(1, sizeof(*cc));
 	int r;
 
@@ -609,6 +738,8 @@ TTOA_API int ttoa_compile(const char *src, size_t len, void **toa,
 		return -1;
 	}
 	cc->err = err;
+	cc->load = load;
+	cc->ctx = ctx;
 	cc->npal = 1;
 	memset(cc->index, -1, sizeof(cc->index));
 	if (!(cc->g = malloc(sizeof(*cc->g))))
@@ -618,6 +749,8 @@ TTOA_API int ttoa_compile(const char *src, size_t len, void **toa,
 	if (cc->frames)
 		for (int i = 0; i < cc->g->nblocks; i++)
 			free(cc->frames[i].map);
+	for (int i = 0; i < cc->npngs; i++)
+		free(cc->pngs[i].rgba);
 	free(cc->frames);
 	free(cc->tiles);
 	free(cc->px);

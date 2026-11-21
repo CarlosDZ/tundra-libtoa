@@ -16,6 +16,7 @@ extern "C" {
 #define TTOA_FRAMES_MAX 65535
 #define TTOA_NAMES_MAX 65535
 #define TTOA_NAME_MAX 31
+#define TTOA_ERR_MAX 96
 
 #define TTOA_CELL_TILE 0x3fff
 #define TTOA_CELL_HFLIP 0x4000
@@ -77,7 +78,7 @@ struct ttoa {
 	const struct ttoa_cellchg *cellchg;
 	const struct ttoa_palchg *palchg;
 	const char *names;
-	char err[96];
+	char err[TTOA_ERR_MAX];
 };
 
 const char *ttoa_version(void);
@@ -87,6 +88,9 @@ int ttoa_open(const void *buf, size_t len, struct ttoa *t);
 size_t ttoa_size(const struct ttoa *t);
 
 int ttoa_write(struct ttoa *t, void *buf, size_t len);
+
+int ttoa_compile(const char *src, size_t len, void **toa, size_t *toa_len,
+                 char *err);
 
 static inline const uint8_t *ttoa_tile(const struct ttoa *t, int i) {
 	return t->tiles + (size_t)(i - 1) * 8 * t->bpp;

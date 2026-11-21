@@ -86,11 +86,6 @@ static size_t layout(const struct ttoa *t, size_t off[NSECT],
 	return pos;
 }
 
-static int name_char(char c) {
-	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-	       (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-';
-}
-
 static int name_ok(const struct ttoa *t, size_t off) {
 	return off < t->names_len && (off == 0 || t->names[off - 1] == '\0');
 }

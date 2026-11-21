@@ -6,7 +6,12 @@ design is in ADR-040 of [Tundra-OS](https://github.com/CarlosDZ/Tundra-OS).
 A drawing is a palette, 8x8 tiles stored once and a map of those tiles; its
 animations change cells of the map and palette entries. The library reads a
 `.toa` in place, without allocating or copying: after `ttoa_open` has checked
-it, every index in it is in range.
+it, every index in it is in range. It also compiles `.toas` sources, written by
+hand, into `.toa` files.
+
+## Requirements
+
+- tundra-libconf, which reads the `.toas`.
 
 ## Usage
 
@@ -27,6 +32,7 @@ Link with `-ltundra-toa`.
 | `ttoa_open` | Checks a whole `.toa` and points a `struct ttoa` into it; `0`, or `-1` with `err` |
 | `ttoa_size` | Bytes of the `.toa` of a `struct ttoa` |
 | `ttoa_write` | Writes a `struct ttoa`, its sections in arrays of the caller, and checks the result as `ttoa_open` does |
+| `ttoa_compile` | Compiles a `.toas` into a `.toa`, allocated; `0`, or `-1` with an error that names the line |
 | `ttoa_tile`, `ttoa_pixel` | Inline: a tile, and the palette entry of one of its pixels |
 | `ttoa_version` | Version of the library |
 
@@ -57,6 +63,48 @@ from the header, and the file is exactly as long as they add up to.
 | Order | Animations, their frames and the frames' changes come one right after the other and cover their sections whole |
 | Limits | 1 to 2048 pixels a side; 16383 tiles; 255 animations; 65535 frames; 1 to 65535 ms a frame; names of 1 to 31 bytes of `[A-Za-z0-9_.-]`, each animation with its own |
 
+## The .toas source
+
+The grammar of tundra-libconf (ADR-033 of Tundra-OS):
+
+```
+size = 16 16
+
+palette {
+	. = clear
+	k = 101820
+	a = accent
+	t = color4 128
+}
+
+base {
+	row = .....kkkkkk.....
+	# … one row per line, 16 in all
+}
+
+anim {
+	name = blink
+	loop = yes
+}
+
+frame {
+	ms = 200
+	set = a color1
+}
+```
+
+| Part | |
+|------|-|
+| `size` | Width and height in pixels |
+| `palette` | A character per color: `clear` (entry 0), an RGB in 6 hex digits, `color0` to `color15`, or a named color of the theme; then an alpha of 0 to 255, 255 if none. A word made only of hex digits is an RGB |
+| `base`, `frame` | A whole picture: one `row` per line of pixels, or none to repeat the previous picture (for the base, all clear). A `frame` has its `ms`, and `set` changes a color in that frame only |
+| `anim` | `name`, and `loop = yes` to repeat; without it, the last frame stays. Its frames are the `frame` blocks after it, up to the next `anim` |
+
+The compiler picks the bits per pixel from the number of colors, stores each
+distinct tile once, flipped ones included, and keeps in each frame only what
+changes. Rows are up to 255 pixels, of `[A-Za-z0-9_.-]`, with up to 512 lines
+with a value and 128 blocks per file: the limits of tundra-libconf.
+
 ## Build and install
 
 ```
@@ -68,9 +116,12 @@ make install
 Installs `libtundra-toa.so.0`, the `libtundra-toa.so` link and
 `<tundra/toa.h>`. `make check` runs the unit tests with ASan and UBSan, a
 program linked to the shared library and the list of exported symbols
-(`tests/abi/symbols`). The unit tests also cut the file at every length and
-flip every bit of it: each one is opened or refused without reading outside the
-buffer.
+(`tests/abi/symbols`). The unit tests also cut a `.toa` at every length and
+flip every bit of it, and change every byte of a `.toas`: each one is opened,
+compiled or refused without reading outside its buffer.
+
+A built checkout of tundra-libconf next to this one, `../tundra-libconf`, is
+used instead of the installed library.
 
 The soname changes when a released function or struct does.
 

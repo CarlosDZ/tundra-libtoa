@@ -10,6 +10,16 @@ TUNDRA_DEFS = -D_GNU_SOURCE -DTTOA_VERSION=\"$(VERSION)\"
 TUNDRA_INC  = -Iinclude -Isrc
 TUNDRA_PIC  = -fPIC -fvisibility=hidden
 TUNDRA_SO   = -shared -Wl,-soname,$(SONAME)
+TUNDRA_LIBS = -ltundra-conf
+
+CONF_DEV ?= $(wildcard ../tundra-libconf)
+ifneq ($(CONF_DEV),)
+CONF_BUILD   = $(abspath $(CONF_DEV))/build
+TUNDRA_INC  += -I$(CONF_DEV)/include
+TUNDRA_LIBS := -L$(CONF_BUILD) $(TUNDRA_LIBS)
+TEST_RPATH  += -Wl,-rpath,$(CONF_BUILD)
+TEST_ENV     = LD_LIBRARY_PATH=$(CONF_BUILD)
+endif
 
 CFLAGS ?= -Wall -Wextra -O2
 
@@ -22,7 +32,7 @@ DEPS = $(OBJS:.o=.d)
 TARGET = $(BUILD)/$(SONAME)
 
 $(TARGET): $(OBJS)
-	$(CC) $(CFLAGS) $(LDFLAGS) $(TUNDRA_SO) -o $@ $(OBJS)
+	$(CC) $(CFLAGS) $(LDFLAGS) $(TUNDRA_SO) -o $@ $(OBJS) $(TUNDRA_LIBS)
 	ln -sf $(SONAME) $(BUILD)/$(LIB)
 
 $(BUILD)/%.o: src/%.c
@@ -43,7 +53,8 @@ UNIT_TESTS = $(patsubst tests/unit/%.c,$(TEST_BUILD)/unit/%,$(wildcard tests/uni
 $(TEST_BUILD)/unit/%: tests/unit/%.c tests/unit/test.h $(SRCS) $(HDRS)
 	@mkdir -p $(dir $@)
 	$(CC) $(TUNDRA_STD) $(CFLAGS) $(UNIT_FLAGS) $(TUNDRA_INC) -Itests/unit \
-		-D_GNU_SOURCE -DTTOA_VERSION=\"$(VERSION)-test\" -o $@ $<
+		-D_GNU_SOURCE -DTTOA_VERSION=\"$(VERSION)-test\" -o $@ $< \
+		$(TUNDRA_LIBS) $(TEST_RPATH)
 
 check-unit: $(UNIT_TESTS)
 	@rc=0; for t in $(UNIT_TESTS); do echo "# $$t"; $$t || rc=1; done; exit $$rc
@@ -51,10 +62,11 @@ check-unit: $(UNIT_TESTS)
 $(TEST_BUILD)/abi/t-link: tests/abi/t-link.c tests/unit/test.h $(TARGET)
 	@mkdir -p $(dir $@)
 	$(CC) $(TUNDRA_STD) $(CFLAGS) -Iinclude -Itests/unit -o $@ $< \
-		-L$(BUILD) -Wl,-rpath,$(CURDIR)/$(BUILD) -ltundra-toa
+		-L$(BUILD) -Wl,-rpath,$(CURDIR)/$(BUILD) -ltundra-toa \
+		$(TUNDRA_LIBS) $(TEST_RPATH)
 
 check: check-unit $(TEST_BUILD)/abi/t-link
-	@echo "# $(TEST_BUILD)/abi/t-link"; $(TEST_BUILD)/abi/t-link $(VERSION)
+	@echo "# $(TEST_BUILD)/abi/t-link"; $(TEST_ENV) $(TEST_BUILD)/abi/t-link $(VERSION)
 	@sh tests/abi/symbols.sh $(TARGET)
 
 .PHONY: install uninstall clean check check-unit

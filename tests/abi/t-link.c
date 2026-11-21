@@ -21,9 +21,12 @@ int main(int argc, char **argv) {
 	    .tiles = tile,
 	    .map = map,
 	};
+	static const char src[] = "size = 8 8\npalette {\n\tk = 000000\n}\n"
+	                          "base {\n}\n";
 	struct ttoa r;
-	size_t len = ttoa_size(&t);
-	void *buf = malloc(len);
+	size_t len = ttoa_size(&t), clen = 0;
+	void *buf = malloc(len), *cbuf = NULL;
+	char err[TTOA_ERR_MAX];
 
 	CHECK(argc == 2 && strcmp(ttoa_version(), argv[1]) == 0,
 	      "the library reports the version of metapkg");
@@ -32,6 +35,10 @@ int main(int argc, char **argv) {
 	CHECK(ttoa_open(buf, len, &r) == 0 && r.map[0] == map[0] &&
 	          ttoa_pixel(ttoa_tile(&r, 1), r.bpp, 0, 0) == 1,
 	      "and opened, with its tile and its pixels");
+	CHECK(ttoa_compile(src, sizeof(src) - 1, &cbuf, &clen, err) == 0 &&
+	          ttoa_open(cbuf, clen, &r) == 0 && r.bpp == 1 && r.ntiles == 0,
+	      "a source is compiled through the shared library");
+	free(cbuf);
 	free(buf);
 	return test_summary();
 }

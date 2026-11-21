@@ -1,0 +1,21 @@
+# Template file for 'tundra-libtoa'
+pkgname=tundra-libtoa
+version=0.1
+revision=0
+build_style=gnu-makefile
+make_check_target=check
+short_desc="Pixel art format library developed for Tundra OS"
+maintainer="CarlosDZ <none@example.com>"
+license="GPL-3.0-or-later"
+homepage="https://github.com/CarlosDZ/tundra-libtoa"
+distfiles="https://github.com/CarlosDZ/tundra-libtoa/archive/refs/tags/v${version}_${revision}.tar.gz"
+checksum=@@CHECKSUM@@
+
+tundra-libtoa-devel_package() {
+	depends="${sourcepkg}>=${version}_${revision}"
+	short_desc+=" - development files"
+	pkg_install() {
+		vmove usr/include
+		vmove "usr/lib/*.so"
+	}
+}

@@ -53,7 +53,7 @@ arguments; 1 for a file that cannot be read or written.
 
 ## The .toa format
 
-Version 1, little-endian. A header of 24 bytes and then the sections, always in
+Version 2, little-endian. A header of 24 bytes and then the sections, always in
 this order, each padded with zeros to a multiple of 8 bytes. Their sizes follow
 from the header, and the file is exactly as long as they add up to.
 

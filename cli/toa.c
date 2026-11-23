@@ -174,9 +174,9 @@ static void print_color(const struct ttoa *t, const struct ttoa_color *c) {
 	if (c->kind == TTOA_FIXED)
 		printf("%02x%02x%02x", c->r, c->g, c->b);
 	else if (c->kind == TTOA_TERMINAL)
-		printf("color%u", c->ref);
+		printf("color%u, else %02x%02x%02x", c->ref, c->r, c->g, c->b);
 	else
-		printf("%s", t->names + c->ref);
+		printf("%s, else %02x%02x%02x", t->names + c->ref, c->r, c->g, c->b);
 	if (c->alpha != 255)
 		printf(", alpha %u", c->alpha);
 	printf("\n");

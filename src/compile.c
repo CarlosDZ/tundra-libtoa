@@ -40,7 +40,6 @@ struct cc {
 	int clear;
 	struct ttoa_color pal[256];
 	uint32_t key[256];
-	uint8_t keyed[256];
 	uint32_t match_rgb[NMATCH];
 	int match_entry[NMATCH];
 	int match_ready;
@@ -152,13 +151,11 @@ static int parse_rgb(const char *s, uint32_t *rgb) {
 
 static int parse_color(struct cc *cc, int line, char tok[][TCONF_VALUE_MAX],
                        int n, int in_palette, struct ttoa_color *c,
-                       uint32_t *key, int *keyed) {
+                       uint32_t *key) {
 	uint32_t rgb;
 	int alpha = 255, term, i;
 
 	memset(c, 0, sizeof(*c));
-	if (keyed)
-		*keyed = 0;
 	if (n == 0)
 		return err_at(cc, line, "color missing");
 	if (!strcmp(tok[0], "clear")) {
@@ -171,10 +168,6 @@ static int parse_color(struct cc *cc, int line, char tok[][TCONF_VALUE_MAX],
 		c->r = (uint8_t)(rgb >> 16);
 		c->g = (uint8_t)(rgb >> 8);
 		c->b = (uint8_t)rgb;
-		if (keyed) {
-			*key = rgb;
-			*keyed = 1;
-		}
 	} else if (hex_only(tok[0])) {
 		return err_at(cc, line, "color %s: not 6 hex digits", tok[0]);
 	} else if (!strncmp(tok[0], "color", 5) &&
@@ -191,13 +184,19 @@ static int parse_color(struct cc *cc, int line, char tok[][TCONF_VALUE_MAX],
 		return err_at(cc, line, "color %s: invalid", tok[0]);
 	}
 	i = n > 1 && parse_uint(tok[1], 255, &alpha) ? 2 : 1;
-	if (keyed && c->kind != TTOA_FIXED && i < n && parse_rgb(tok[i], key)) {
-		*keyed = 1;
+	if (c->kind != TTOA_FIXED) {
+		if (i == n || !parse_rgb(tok[i], &rgb))
+			return err_at(cc, line, "%s: its RGB without the theme is missing",
+			              tok[0]);
+		c->r = (uint8_t)(rgb >> 16);
+		c->g = (uint8_t)(rgb >> 8);
+		c->b = (uint8_t)rgb;
 		i++;
 	}
 	if (i < n)
-		return err_at(cc, line, "%s: not an alpha of 0 to 255%s", tok[i],
-		              keyed && c->kind != TTOA_FIXED ? " or an RGB" : "");
+		return err_at(cc, line, "%s: not an alpha of 0 to 255", tok[i]);
+	if (key)
+		*key = (uint32_t)c->r << 16 | (uint32_t)c->g << 8 | c->b;
 	c->alpha = (uint8_t)alpha;
 	return 0;
 }
@@ -206,7 +205,6 @@ static int read_palette(struct cc *cc, int b) {
 	char tok[NTOK][TCONF_VALUE_MAX];
 	struct ttoa_color c;
 	uint32_t key = 0;
-	int keyed;
 
 	for (int i = 0; i < cc->g->n; i++) {
 		const struct tconf_item *it = &cc->g->items[i];
@@ -221,7 +219,7 @@ static int read_palette(struct cc *cc, int b) {
 			return err_at(cc, it->line, "%c repeated", ch);
 		if ((n = tokens(it->value, tok)) < 0)
 			return err_at(cc, it->line, "too many words");
-		r = parse_color(cc, it->line, tok, n, 1, &c, &key, &keyed);
+		r = parse_color(cc, it->line, tok, n, 1, &c, &key);
 		if (r < 0)
 			return -1;
 		if (r == 1) {
@@ -235,7 +233,6 @@ static int read_palette(struct cc *cc, int b) {
 			return err_at(cc, it->line, "more than 256 colors");
 		cc->pal[cc->npal] = c;
 		cc->key[cc->npal] = key;
-		cc->keyed[cc->npal] = (uint8_t)keyed;
 		cc->index[ch] = cc->npal++;
 	}
 	return 0;
@@ -349,7 +346,7 @@ static int read_set(struct cc *cc, const struct tconf_item *it, struct frame *f,
 		return err_at(cc, it->line, "clear cannot change");
 	if (seen[e]++)
 		return err_at(cc, it->line, "%c set twice", tok[0][0]);
-	return parse_color(cc, it->line, tok + 1, n - 1, 0, &f->pal[e], NULL, NULL);
+	return parse_color(cc, it->line, tok + 1, n - 1, 0, &f->pal[e], NULL);
 }
 
 static uint32_t match_slot(uint32_t rgb) {
@@ -360,8 +357,6 @@ static void build_match(struct cc *cc) {
 	for (int e = 1; e < cc->npal; e++) {
 		uint32_t s = match_slot(cc->key[e]);
 
-		if (!cc->keyed[e])
-			continue;
 		while (cc->match_rgb[s] && cc->match_rgb[s] != cc->key[e] + 1)
 			s = (s + 1) & (NMATCH - 1);
 		cc->match_entry[s] = cc->match_rgb[s] ? -2 : e;

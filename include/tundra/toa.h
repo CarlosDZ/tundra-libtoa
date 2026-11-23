@@ -8,7 +8,7 @@
 extern "C" {
 #endif
 
-#define TTOA_FORMAT 1
+#define TTOA_FORMAT 2
 
 #define TTOA_SIZE_MAX 2048
 #define TTOA_TILES_MAX 16383

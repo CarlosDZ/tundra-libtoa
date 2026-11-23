@@ -47,7 +47,7 @@ size = 10 9
 palette {
 	. = clear
 	k = 101820
-	a = accent
+	a = accent ff9900
 }
 
 base {
@@ -99,7 +99,7 @@ check "build writes the .toa next to the .toas" \
 check "info describes it" eval 'run 0 info "$WORK/src/pic.toa" &&
 	has "size: 10x9, 2x2 cells" && has "bits per pixel: 2" &&
 	has "tiles: 2" && has "  0 clear" && has "  1 101820" &&
-	has "  2 accent" && has "  blink: 100 50 ms, loop"'
+	has "  2 accent, else ff9900" && has "  blink: 100 50 ms, loop"'
 check "-o names the output" \
 	eval 'run 0 build "$WORK/src/pic.toas" -o "$WORK/other.toa" &&
 	cmp -s "$WORK/src/pic.toa" "$WORK/other.toa"'

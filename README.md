@@ -72,7 +72,7 @@ from the header, and the file is exactly as long as they add up to.
 | Rule | |
 |------|-|
 | Bits per pixel | 1, 2, 4 or 8; the palette has 2^bpp entries |
-| Palette | Each entry a fixed color, a terminal color (`color0` to `color15` of the theme) or a named color of the theme, with its alpha. Entry 0 is transparent: it fills the edges of a drawing that does not measure multiples of 8, it is never painted and no frame changes it |
+| Palette | Each entry a fixed color, a terminal color (`color0` to `color15` of the theme) or a named color of the theme, with its alpha; those of the theme keep an RGB to be painted with when the theme lacks them. Entry 0 is transparent: it fills the edges of a drawing that does not measure multiples of 8, it is never painted and no frame changes it |
 | Cell | Bits 0 to 13, the tile (1 to 16383); bit 14, flipped horizontally; bit 15, vertically. 0 is an empty cell |
 | Frames | Each one holds what changes from the previous one; the first, from the map. An animation that loops has one more step: from its last frame back to its first, with a duration of 0 |
 | Order | Animations, their frames and the frames' changes come one right after the other and cover their sections whole |
@@ -89,7 +89,7 @@ palette {
 	. = clear
 	k = 101820
 	a = accent ff9900
-	t = color4 128
+	t = color4 128 00ff00
 }
 
 base {
@@ -114,15 +114,15 @@ anim {
 
 frame {
 	ms = 200
-	set = a color1
+	set = a color1 bf616a
 }
 ```
 
 | Part | |
 |------|-|
 | `size` | Width and height in pixels |
-| `palette` | A character per color: `clear` (entry 0), an RGB in 6 hex digits, `color0` to `color15`, or a named color of the theme; then an alpha of 0 to 255, 255 if none; then, for a color of the theme, the RGB it is painted with in a PNG. A word made only of hex digits is an RGB |
-| `base`, `frame` | A whole picture: one `row` per line of pixels; a zone of a PNG as big as the drawing, `png` and `at` (its top left corner, `0 0` if none); or nothing, to repeat the previous picture (for the base, all clear). A `frame` has its `ms`, and `set` changes a color in that frame only |
+| `palette` | A character per color: `clear` (entry 0), an RGB in 6 hex digits, `color0` to `color15`, or a named color of the theme; then an alpha of 0 to 255, 255 if none; then, for a color of the theme, the RGB it is painted with when the theme lacks it, and in a PNG. A word made only of hex digits is an RGB |
+| `base`, `frame` | A whole picture: one `row` per line of pixels; a zone of a PNG as big as the drawing, `png` and `at` (its top left corner, `0 0` if none); or nothing, to repeat the previous picture (for the base, all clear). A `frame` has its `ms`, and `set` changes a color in that frame only, written as in the palette |
 | PNG pixels | Alpha 0 is clear. Any other pixel takes the entry of its RGB, whatever its alpha: a fixed color by its own RGB, a color of the theme by the one written after it. An RGB out of the palette, or of two entries, is an error |
 | `anim` | `name`, and `loop = yes` to repeat; without it, the last frame stays. Its frames are the `frame` blocks after it, up to the next `anim` |
 

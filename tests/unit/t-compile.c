@@ -51,7 +51,8 @@ static void wave_row(int y, char row[25]) {
 static void sample(void) {
 	src_len = 0;
 	add("# sample\nsize = 24 9\n\npalette {\n\t. = clear\n\tk = 101820\n"
-	    "\tw = f0f0f0\n\ta = accent\n\tt = color4 128\n}\n\nbase {\n");
+	    "\tw = f0f0f0\n\ta = accent ff9900\n\tt = color4 128 00ff00\n}\n\n"
+	    "base {\n");
 	add_rows();
 	add("}\n\nanim {\n\tname = blink\n\tloop = yes\n}\n\nframe {\n\tms = 100\n"
 	    "}\n\nframe {\n\tms = 50\n\tset = k ff0000\n}\n\nanim {\n"
@@ -167,6 +168,9 @@ static void test_sample(void) {
 	          !strcmp(t.names + p[3].ref, "accent") &&
 	          p[4].kind == TTOA_TERMINAL && p[4].ref == 4 && p[4].alpha == 128,
 	      "fixed, theme and terminal colors, in the order written");
+	CHECK(p[3].r == 0xff && p[3].g == 0x99 && p[3].b == 0 && p[4].r == 0 &&
+	          p[4].g == 0xff && p[4].b == 0,
+	      "the colors of the theme keep the RGB for when it lacks them");
 	CHECK(t.ntiles == 2, "a tile and its flips are stored once");
 	CHECK(t.map[0] == 1 && t.map[1] == (1 | TTOA_CELL_HFLIP) &&
 	          t.map[2] == (1 | TTOA_CELL_VFLIP) && t.map[3] == 2 &&
@@ -216,7 +220,9 @@ static int fails(const char *line, const char *with, int at) {
 	r = compile(s, &t, &buf);
 	free(buf);
 	snprintf(want, sizeof(want), "line %d:", at);
-	if (r == 0 || (at && strncmp(err, want, strlen(want))))
+	if (r == 0 && at)
+		printf("# it compiled\n");
+	else if (r < 0 && at && strncmp(err, want, strlen(want)))
 		printf("# %s\n", err);
 	return r < 0 && (!at || !strncmp(err, want, strlen(want)));
 }
@@ -236,6 +242,13 @@ static void test_errors(void) {
 	CHECK(fails("\tw = f0f0f0", "\tw = f0f0f0 256", 7),
 	      "an alpha over 255 is refused");
 	CHECK(fails("\tw = f0f0f0", "\tw = clear", 7), "clear twice is refused");
+	CHECK(fails("\ta = accent ff9900", "\ta = accent", 8) &&
+	          strstr(err, "RGB without the theme") &&
+	          fails("\tt = color4 128 00ff00", "\tt = color4 128", 9),
+	      "a color of the theme without its RGB is refused");
+	CHECK(fails("\tset = k ff0000", "\tset = k color1", 35) &&
+	          !fails("\tset = k ff0000", "\tset = k color1 bf616a", 0),
+	      "in set too");
 	CHECK(fails("\tt = color4 128", "\tt = color16", 9),
 	      "a terminal color past color15 is refused");
 	CHECK(fails("\trow = kk............kkkkkkkkk.", "\trow = kk.", 14),

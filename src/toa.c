@@ -97,9 +97,9 @@ static int color_ok(const struct ttoa *t, const struct ttoa_color *c) {
 	case TTOA_FIXED:
 		return c->ref == 0;
 	case TTOA_TERMINAL:
-		return c->ref <= 15 && !c->r && !c->g && !c->b;
+		return c->ref <= 15;
 	case TTOA_NAMED:
-		return name_ok(t, c->ref) && !c->r && !c->g && !c->b;
+		return name_ok(t, c->ref);
 	}
 	return 0;
 }

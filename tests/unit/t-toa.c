@@ -6,8 +6,8 @@
 static const struct ttoa_color palette[4] = {
     {0},
     {TTOA_FIXED, 255, 0x12, 0x34, 0x56, 0, 0},
-    {TTOA_TERMINAL, 128, 0, 0, 0, 0, 4},
-    {TTOA_NAMED, 255, 0, 0, 0, 0, 0},
+    {TTOA_TERMINAL, 128, 0x5e, 0x81, 0xac, 0, 4},
+    {TTOA_NAMED, 255, 0x88, 0xc0, 0xd0, 0, 0},
 };
 static const char names[] = "accent\0idle\0walk";
 static uint8_t tiles[3][16];
@@ -89,6 +89,10 @@ static void test_roundtrip(void) {
 	good = malloc(good_len);
 	CHECK(ttoa_write(&t, good, good_len) == 0, "the sample is written");
 	CHECK(ttoa_open(good, good_len, &s) == 0, "and opened");
+	if (!s.palette) {
+		printf("# %s%s\n", t.err, s.err);
+		exit(test_summary());
+	}
 	CHECK(s.bpp == 2 && s.width == 10 && s.height == 9 && s.cols == 2 &&
 	          s.rows == 2 && s.ntiles == 3 && s.nanims == 2 && s.nframes == 4 &&
 	          s.ncellchg == 5 && s.npalchg == 2 && s.names_len == sizeof(names),
@@ -135,8 +139,12 @@ static void test_broken(void) {
 	b[0] = 'X';
 	CHECK(opens(b) == -1, "a wrong signature is refused");
 	b = copy();
-	b[3] = 2;
-	CHECK(opens(b) == -1, "an unknown format is refused");
+	b[3] = 1;
+	CHECK(opens(b) == -1,
+	      "format 1, without the RGB of theme colors, is refused");
+	b = copy();
+	b[3] = 3;
+	CHECK(opens(b) == -1, "and so is an unknown one");
 	b = copy();
 	b[4] = 3;
 	CHECK(opens(b) == -1, "3 bits per pixel are refused");

@@ -1,5 +1,7 @@
 ttoa_compile
 ttoa_open
+ttoa_paint
 ttoa_size
+ttoa_step
 ttoa_version
 ttoa_write

@@ -94,6 +94,10 @@ typedef void *(*ttoa_load_fn)(void *ctx, const char *path, size_t *len);
 int ttoa_compile(const char *src, size_t len, ttoa_load_fn load, void *ctx,
                  void **toa, size_t *toa_len, char *err);
 
+void ttoa_step(const struct ttoa *t, int frame, uint16_t *map,
+               struct ttoa_color *pal);
+void ttoa_paint(const struct ttoa *t, const uint16_t *map, uint8_t *idx);
+
 static inline const uint8_t *ttoa_tile(const struct ttoa *t, int i) {
 	return t->tiles + (size_t)(i - 1) * 8 * t->bpp;
 }

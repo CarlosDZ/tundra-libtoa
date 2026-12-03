@@ -35,6 +35,8 @@ Link with `-ltundra-toa`.
 | `ttoa_size` | Bytes of the `.toa` of a `struct ttoa` |
 | `ttoa_write` | Writes a `struct ttoa`, its sections in arrays of the caller, and checks the result as `ttoa_open` does |
 | `ttoa_compile` | Compiles a `.toas` into a `.toa`, allocated; `0`, or `-1` with an error that names the line. A function of the caller reads the PNGs it names |
+| `ttoa_step` | Applies a frame to a map and a palette of the caller, copies of `map` and `palette` at the start of an animation |
+| `ttoa_paint` | Paints a map into a palette entry per pixel, `width` by `height` |
 | `ttoa_tile`, `ttoa_pixel` | Inline: a tile, and the palette entry of one of its pixels |
 | `ttoa_version` | Version of the library |
 

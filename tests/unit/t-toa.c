@@ -1,3 +1,4 @@
+#include "frame.c"
 #include "test.h"
 #include "toa.c"
 
@@ -284,8 +285,34 @@ static void test_write(void) {
 	free(b);
 }
 
+static void test_frames(void) {
+	uint16_t m[4];
+	struct ttoa_color pal[4];
+	uint8_t idx[90];
+
+	memcpy(m, s.map, sizeof(m));
+	memcpy(pal, s.palette, sizeof(pal));
+	ttoa_paint(&s, m, idx);
+	CHECK(idx[3] == 1 && idx[7] == 2 && idx[8] == 2 && idx[9] == 0 &&
+	          idx[80] == 0 && idx[87] == 0 && idx[88] == 0 && idx[89] == 2,
+	      "paint gives each pixel its entry, flipped where the map says");
+	ttoa_step(&s, 0, m, pal);
+	ttoa_step(&s, 1, m, pal);
+	CHECK(m[0] == 2 && m[2] == 1 && pal[1].r == 0xff && pal[1].b == 0,
+	      "step applies the cells and the colors of a frame");
+	ttoa_step(&s, 2, m, pal);
+	CHECK(m[2] == 0 && !memcmp(&pal[1], &s.palette[1], sizeof(pal[1])),
+	      "the step back of a loop leaves the first frame again");
+	memcpy(m, s.map, sizeof(m));
+	ttoa_step(&s, s.anims[1].first, m, pal);
+	ttoa_paint(&s, m, idx);
+	CHECK(idx[9] == 2 && idx[88] == 2 && idx[89] == 0 && idx[3] == 1,
+	      "a frame of another animation paints from the map it leaves");
+}
+
 int main(void) {
 	test_roundtrip();
+	test_frames();
 	test_pixel();
 	test_broken();
 	test_bounds();

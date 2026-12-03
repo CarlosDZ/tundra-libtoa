@@ -13,6 +13,9 @@
 #define EXIT_USAGE 2
 
 #define FILE_MAX (256u << 20)
+#define SHOW_MAX (48u << 20)
+#define SHOW_CHUNK 49152
+#define SHOW_CELLS 1024
 
 struct loader {
 	char dir[PATH_MAX];
@@ -22,6 +25,7 @@ struct loader {
 static void usage(FILE *f) {
 	fprintf(f, "usage: toa build <file.toas> [-o <file.toa>]\n"
 	           "       toa info <file.toa>\n"
+	           "       toa show <file> [animation] [columns rows]\n"
 	           "       toa --version\n");
 }
 
@@ -228,6 +232,130 @@ static int info(const char *path) {
 	return EXIT_OK;
 }
 
+static const char b64[] =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+static size_t encode(const unsigned char *in, size_t n, char *out) {
+	size_t o = 0;
+
+	for (size_t i = 0; i < n; i += 3) {
+		uint32_t v = (uint32_t)in[i] << 16;
+
+		if (i + 1 < n)
+			v |= (uint32_t)in[i + 1] << 8;
+		if (i + 2 < n)
+			v |= in[i + 2];
+		out[o++] = b64[v >> 18 & 63];
+		out[o++] = b64[v >> 12 & 63];
+		out[o++] = i + 1 < n ? b64[v >> 6 & 63] : '=';
+		out[o++] = i + 2 < n ? b64[v & 63] : '=';
+	}
+	return o;
+}
+
+static const char *kind_of(const unsigned char *p, size_t n) {
+	if (n >= 3 && !memcmp(p, "TOA", 3))
+		return "toa";
+	if (n >= 8 && !memcmp(p, "\x89PNG\r\n\x1a\n", 8))
+		return "png";
+	if (n >= 3 && !memcmp(p, "\xff\xd8\xff", 3))
+		return "jpeg";
+	return NULL;
+}
+
+static int number(const char *s, long *out) {
+	char *end;
+	long v;
+
+	if (!*s || *s < '0' || *s > '9')
+		return -1;
+	v = strtol(s, &end, 10);
+	if (*end || v < 1 || v > SHOW_CELLS)
+		return -1;
+	*out = v;
+	return 0;
+}
+
+static int name_ok(const char *s) {
+	size_t n = strlen(s);
+
+	if (!n || n > TTOA_NAME_MAX)
+		return 0;
+	for (size_t i = 0; i < n; i++)
+		if (s[i] <= ' ' || s[i] == ';' || s[i] == 0x7f)
+			return 0;
+	return 1;
+}
+
+static int show(int argc, char **argv) {
+	const char *path = argv[2], *anim = NULL, *term = getenv("TERM");
+	long cols = 0, rows = 0;
+	unsigned char *data;
+	size_t len;
+	int k = 3;
+
+	if (k < argc && number(argv[k], &cols) < 0) {
+		if (!name_ok(argv[k])) {
+			usage(stderr);
+			return EXIT_USAGE;
+		}
+		anim = argv[k++];
+	}
+	if (k < argc && (argc - k != 2 || number(argv[k], &cols) < 0 ||
+	                 number(argv[k + 1], &rows) < 0)) {
+		usage(stderr);
+		return EXIT_USAGE;
+	}
+	if (!term || strncmp(term, "frost", 5)) {
+		fprintf(stderr, "toa: this terminal does not show graphics\n");
+		return EXIT_FAIL;
+	}
+	if (!(data = read_file(path, &len))) {
+		fprintf(stderr, "cannot read %s: %s\n", path, strerror(errno));
+		return EXIT_FAIL;
+	}
+	const char *kind = len <= SHOW_MAX ? kind_of(data, len) : NULL;
+	if (!kind) {
+		fprintf(stderr, "%s: not a .toa, a PNG or a JPEG\n", path);
+		free(data);
+		return EXIT_USAGE;
+	}
+	if (!cols) {
+		cols = !strcmp(kind, "toa") ? 8 : 40;
+		rows = !strcmp(kind, "toa") ? 4 : 20;
+	}
+	char *line = malloc(SHOW_CHUNK / 3 * 4 + 64);
+	unsigned id = 1 + (unsigned)getpid() % 65535;
+	int r = line ? 0 : -1;
+
+	for (size_t at = 0; r == 0 && at < len; at += SHOW_CHUNK) {
+		size_t n = len - at < SHOW_CHUNK ? len - at : SHOW_CHUNK;
+		int last = at + n == len;
+		int head = snprintf(line, 64, "\033_frost image %u %s ", id,
+		                    last ? "data" : "part");
+		size_t m = (size_t)head + encode(data + at, n, line + head);
+		line[m++] = '\033';
+		line[m++] = '\\';
+		r = write_all(1, line, m);
+	}
+	if (r == 0) {
+		int m = snprintf(
+		    line, 160,
+		    "\033_frost layer %u above; draw %u 0 0 %ld %ld%s%s\033\\", id, id,
+		    cols, rows, anim ? " anim " : "", anim ? anim : "");
+		r = write_all(1, line, (size_t)m);
+	}
+	for (long i = 0; r == 0 && i < rows; i++)
+		r = write_all(1, "\n", 1);
+	free(line);
+	free(data);
+	if (r < 0) {
+		perror("write error");
+		return EXIT_FAIL;
+	}
+	return EXIT_OK;
+}
+
 int main(int argc, char **argv) {
 	if (argc == 2 && !strcmp(argv[1], "--version")) {
 		printf("toa %s\n", ttoa_version());
@@ -243,6 +371,8 @@ int main(int argc, char **argv) {
 		return build(argv[2], argv[4]);
 	if (argc == 3 && !strcmp(argv[1], "info"))
 		return info(argv[2]);
+	if (argc >= 3 && argc <= 6 && !strcmp(argv[1], "show"))
+		return show(argc, argv);
 	usage(stderr);
 	return EXIT_USAGE;
 }

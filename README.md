@@ -46,8 +46,16 @@ Link with `-ltundra-toa`.
 toa build pinguino.toas            # writes pinguino.toa next to it
 toa build pinguino.toas -o x.toa
 toa info pinguino.toa              # size, tiles, palette, animations
+toa show pinguino.toa walk         # in frost, 8 columns by 4 rows
+toa show foto.png 40 20            # a PNG or a JPEG too
 toa --version
 ```
+
+`toa show` draws a `.toa`, a PNG or a JPEG in tundra-frost, playing the
+animation named, in the columns and rows given from the line of the cursor (8
+by 4 for a drawing, 40 by 20 for an image), and leaves the cursor under it. It
+decodes nothing: it tells the kind by the first bytes, and frost does the rest.
+Out of frost it says so and exits with 1.
 
 The PNGs of a source are found from its folder. The output is written whole or
 not at all. Exits with 0; 2 for a source or a `.toa` that is not valid, or wrong

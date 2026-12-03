@@ -121,5 +121,42 @@ check "an output that cannot be written fails, and leaves nothing" \
 check "info on what is not a .toa is a usage error" \
 	eval 'run 2 info "$WORK/src/pic.toas" && says "not a toa file"'
 
+shown() {
+	want=$1
+	shift
+	TERM=frost "$TOA" "$@" >"$WORK/out" 2>"$WORK/err"
+	[ "$?" = "$want" ]
+}
+
+payload() {
+	tr '\033' '\n' <"$WORK/out" | sed -n 's/^_frost image [0-9]* \(part\|data\) //p' |
+		sed 's/\\$//' | tr -d '\n' | base64 -d >"$WORK/payload" 2>/dev/null
+	cmp -s "$WORK/payload" "$1"
+}
+
+check "show out of frost says the terminal shows no graphics" \
+	eval 'TERM=xterm run 1 show "$WORK/src/pic.toa" &&
+	says "does not show graphics"'
+check "in frost, show sends the drawing whole, in base64" \
+	eval 'shown 0 show "$WORK/src/pic.toa" blink && payload "$WORK/src/pic.toa"'
+check "and a layer that draws it, 8 by 4, with the animation named" \
+	eval 'grep -q "_frost layer \([0-9]*\) above; draw \1 0 0 8 4 anim blink" "$WORK/out"'
+check "leaving the cursor under it" \
+	eval '[ "$(tr -cd "\n" <"$WORK/out" | wc -c)" -eq 4 ]'
+check "a PNG too, in the cells given" \
+	eval 'shown 0 show "$WORK/src/art/sheet.png" 10 5 &&
+	payload "$WORK/src/art/sheet.png" && grep -q "draw [0-9]* 0 0 10 5" "$WORK/out"'
+{ printf 'TOA'; head -c 120000 /dev/urandom; } >"$WORK/big.toa"
+check "a big one goes in pieces, which put together are the file" \
+	eval 'shown 0 show "$WORK/big.toa" &&
+	[ "$(grep -o "_frost image [0-9]* part" "$WORK/out" | wc -l)" -eq 2 ] &&
+	payload "$WORK/big.toa"'
+check "what is not a .toa, a PNG or a JPEG is a usage error" \
+	eval 'shown 2 show "$WORK/src/pic.toas" && grep -q "not a .toa" "$WORK/err"'
+check "one number alone is a usage error" \
+	eval 'shown 2 show "$WORK/src/pic.toa" 8'
+check "a file that cannot be read fails" \
+	eval 'shown 1 show "$WORK/none.toa" && grep -q "cannot read" "$WORK/err"'
+
 echo "# $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

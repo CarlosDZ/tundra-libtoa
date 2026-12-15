@@ -3,6 +3,7 @@ set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 TOA=$ROOT/build/toa
 MKPNG=$ROOT/build/test/tools/mkpng
+MKTOAP=$ROOT/build/test/tools/mktoap
 VERSION=$1
 WORK=$(mktemp -d /tmp/toa-test.XXXXXX)
 trap 'rm -rf "$WORK"' EXIT
@@ -118,6 +119,13 @@ check "a PNG that cannot be read fails, with its line" \
 check "an output that cannot be written fails, and leaves nothing" \
 	eval 'run 1 build "$WORK/src/pic.toas" -o "$WORK/no/dir/x.toa" &&
 	says "cannot write" && [ ! -e "$WORK/no" ]'
+check "a .toap builds into the same .toa as its .toas" \
+	eval '"$MKTOAP" "$WORK/src/pic.toa" "$WORK/src/copy.toap" &&
+	run 0 build "$WORK/src/copy.toap" && cmp -s "$WORK/src/pic.toa" "$WORK/src/copy.toa"'
+head -c 100 "$WORK/src/copy.toap" >"$WORK/cut.toap"
+check "an invalid .toap is a usage error" \
+	eval 'run 2 build "$WORK/cut.toap" && says "cut.toap: 100 bytes," &&
+	[ ! -e "$WORK/cut.toa" ]'
 check "info on what is not a .toa is a usage error" \
 	eval 'run 2 info "$WORK/src/pic.toas" && says "not a toa file"'
 

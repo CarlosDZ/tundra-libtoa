@@ -8,8 +8,8 @@ animations change cells of the map and palette entries. The library reads a
 `.toa` in place, without allocating or copying: after `ttoa_open` has checked
 it, every index in it is in range. It also compiles `.toas` sources, written by
 hand, into `.toa` files; the `toa` command does it from the terminal. And it
-reads and writes `.toap` files, the work files of the editor Tessel, with their
-layers.
+reads, writes and builds into `.toa` the `.toap` files, the work files of the
+editor Tessel, with their layers.
 
 ## Requirements
 
@@ -41,6 +41,7 @@ Link with `-ltundra-toa`.
 | `ttoa_paint` | Paints a map into a palette entry per pixel, `width` by `height` |
 | `ttoa_tile`, `ttoa_pixel` | Inline: a tile, and the palette entry of one of its pixels |
 | `ttoap_open`, `ttoap_size`, `ttoap_write` | The same for a `.toap` and its `struct ttoap` |
+| `ttoap_build` | Builds a `.toap` that `ttoap_open` checked into a `.toa`, allocated; `0`, or `-1` with an error |
 | `ttoap_map`, `ttoap_tile` | Inline: the map of a layer in a frame, `NULL` if the layer is empty there, and a tile |
 | `ttoa_version` | Version of the library |
 
@@ -49,6 +50,7 @@ Link with `-ltundra-toa`.
 ```
 toa build pinguino.toas            # writes pinguino.toa next to it
 toa build pinguino.toas -o x.toa
+toa build pinguino.toap            # a .toap too: writes pinguino.toa
 toa info pinguino.toa              # size, tiles, palette, animations
 toa show pinguino.toa walk         # in frost, 8 columns by 4 rows
 toa show foto.png 40 20            # a PNG or a JPEG too
@@ -177,6 +179,11 @@ bytes. The file is exactly as long as they add up to.
 | Maps | A map may serve several cels |
 | Text | Each 1 to 4095 bytes of UTF-8 without control characters; names of layers and ramps up to 63 |
 | Limits | 1 to 2048 pixels a side; 1 to 256 layers; 255 animations; 65535 frames, the base included; 256 ramps of 1 to 256 entries; 256 references |
+
+Built into a `.toa`, each pixel of a frame takes the first color that is not
+transparent from the top layer down, hidden layers left out. The frames are then
+compiled as those of a `.toas`: a `.toap` and a `.toas` of the same pictures
+give the same `.toa`. Ramps, references and layer names stay in the `.toap`.
 
 ## Build and install
 

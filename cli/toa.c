@@ -23,7 +23,7 @@ struct loader {
 };
 
 static void usage(FILE *f) {
-	fprintf(f, "usage: toa build <file.toas> [-o <file.toa>]\n"
+	fprintf(f, "usage: toa build <file.toas|file.toap> [-o <file.toa>]\n"
 	           "       toa info <file.toa>\n"
 	           "       toa show <file> [animation] [columns rows]\n"
 	           "       toa --version\n");
@@ -138,7 +138,8 @@ static int build(const char *src, const char *out) {
 		strcpy(l.dir, ".");
 	if (out)
 		r = snprintf(target, sizeof(target), "%s", out);
-	else if (n > 5 && !strcmp(src + n - 5, ".toas"))
+	else if (n > 5 &&
+	         (!strcmp(src + n - 5, ".toas") || !strcmp(src + n - 5, ".toap")))
 		r = snprintf(target, sizeof(target), "%.*s", (int)(n - 1), src);
 	else
 		r = snprintf(target, sizeof(target), "%s.toa", src);
@@ -150,7 +151,16 @@ static int build(const char *src, const char *out) {
 		fprintf(stderr, "cannot read %s: %s\n", src, strerror(errno));
 		return EXIT_FAIL;
 	}
-	r = ttoa_compile(text, len, load, &l, &toa, &toa_len, err);
+	if (len >= 4 && !memcmp(text, "TOAP", 4)) {
+		struct ttoap p;
+
+		if ((r = ttoap_open(text, len, &p)) < 0)
+			memcpy(err, p.err, sizeof(err));
+		else
+			r = ttoap_build(&p, &toa, &toa_len, err);
+	} else {
+		r = ttoa_compile(text, len, load, &l, &toa, &toa_len, err);
+	}
 	free(text);
 	if (r < 0) {
 		if (l.err)

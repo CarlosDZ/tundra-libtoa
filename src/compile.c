@@ -29,6 +29,7 @@ struct anim {
 	int first;
 	int n;
 	int line;
+	int step0;
 };
 
 struct cc {
@@ -53,10 +54,17 @@ struct cc {
 	int32_t slot[NSLOT];
 	struct frame *frames;
 	int nframes;
+	int nalloc;
 	struct anim anims[TTOA_ANIMS_MAX];
 	int nanims;
 	char names[TTOA_NAMES_MAX];
 	size_t names_len;
+	int bpp, entries;
+	struct ttoa_frame *steps;
+	struct ttoa_cellchg *cellchg;
+	struct ttoa_palchg *palchg;
+	uint32_t nsteps, ncellchg, npalchg;
+	uint32_t cap_steps, cap_cellchg, cap_palchg;
 };
 
 static int err_at(struct cc *cc, int line, const char *fmt, ...) {
@@ -545,7 +553,7 @@ static int read_size(struct cc *cc) {
 	return 0;
 }
 
-static void diff(const struct cc *cc, int entries, const struct frame *a,
+static void diff(const struct cc *cc, const struct frame *a,
                  const struct frame *b, struct ttoa_cellchg *cells,
                  uint32_t *ncell, struct ttoa_palchg *pals, uint32_t *npal) {
 	for (int i = 0; i < cc->cols * cc->rows; i++)
@@ -554,7 +562,7 @@ static void diff(const struct cc *cc, int entries, const struct frame *a,
 				cells[*ncell] = (struct ttoa_cellchg){(uint16_t)i, b->map[i]};
 			(*ncell)++;
 		}
-	for (int e = 1; e < entries; e++)
+	for (int e = 1; e < cc->entries; e++)
 		if (memcmp(&a->pal[e], &b->pal[e], sizeof(a->pal[e]))) {
 			if (pals)
 				pals[*npal] = (struct ttoa_palchg){(uint16_t)e, 0, b->pal[e]};
@@ -562,51 +570,133 @@ static void diff(const struct cc *cc, int entries, const struct frame *a,
 		}
 }
 
-static void steps(const struct cc *cc, int entries, struct ttoa *out,
-                  struct ttoa_anim *anims, struct ttoa_frame *frames,
-                  struct ttoa_cellchg *cells, struct ttoa_palchg *pals) {
+static int grow(void *p, uint32_t *cap, uint64_t need, size_t size,
+                void **out) {
+	uint64_t n = (uint64_t)*cap * 2;
+
+	*out = p;
+	if (need <= *cap)
+		return 0;
+	if (n < need)
+		n = need;
+	if (n < 16)
+		n = 16;
+	if (n > UINT32_MAX || !(*out = realloc(p, (size_t)n * size))) {
+		*out = p;
+		return -1;
+	}
+	*cap = (uint32_t)n;
+	return 0;
+}
+
+static int step(struct cc *cc, const struct frame *from, const struct frame *to,
+                int ms) {
 	uint32_t ncell = 0, npal = 0;
-	int f = 0;
+	void *q;
+
+	if (cc->nsteps == TTOA_FRAMES_MAX)
+		return err_at(cc, 0, "more than %d frames", TTOA_FRAMES_MAX);
+	diff(cc, from, to, NULL, &ncell, NULL, &npal);
+	if (grow(cc->steps, &cc->cap_steps, (uint64_t)cc->nsteps + 1,
+	         sizeof(*cc->steps), &q) < 0)
+		return err_at(cc, 0, "out of memory");
+	cc->steps = q;
+	if (grow(cc->cellchg, &cc->cap_cellchg, (uint64_t)cc->ncellchg + ncell,
+	         sizeof(*cc->cellchg), &q) < 0)
+		return err_at(cc, 0, "out of memory");
+	cc->cellchg = q;
+	if (grow(cc->palchg, &cc->cap_palchg, (uint64_t)cc->npalchg + npal,
+	         sizeof(*cc->palchg), &q) < 0)
+		return err_at(cc, 0, "out of memory");
+	cc->palchg = q;
+	cc->steps[cc->nsteps++] = (struct ttoa_frame){
+	    (uint16_t)ms, (uint16_t)npal, ncell, cc->ncellchg, cc->npalchg};
+	diff(cc, from, to, cc->cellchg, &cc->ncellchg, cc->palchg, &cc->npalchg);
+	return 0;
+}
+
+static void set_bpp(struct cc *cc) {
+	cc->bpp = cc->npal <= 2 ? 1 : cc->npal <= 4 ? 2 : cc->npal <= 16 ? 4 : 8;
+	cc->entries = 1 << cc->bpp;
+}
+
+static int alloc_frames(struct cc *cc, int n) {
+	size_t cells = (size_t)cc->cols * cc->rows;
+
+	cc->px = malloc((size_t)cc->w * cc->h);
+	cc->tiles = malloc(sizeof(*cc->tiles) * TTOA_TILES_MAX);
+	cc->frames = calloc((size_t)n, sizeof(*cc->frames));
+	if (!cc->px || !cc->tiles || !cc->frames)
+		return err_at(cc, 0, "out of memory");
+	cc->nalloc = n;
+	for (int i = 0; i < n; i++)
+		if (!(cc->frames[i].map = malloc(cells * sizeof(uint16_t))))
+			return err_at(cc, 0, "out of memory");
+	return 0;
+}
+
+static int emit(struct cc *cc, void **toa, size_t *toa_len) {
+	struct ttoa_anim anims[TTOA_ANIMS_MAX];
+	struct ttoa t = {0};
+	uint8_t *tiles;
+	void *buf = NULL;
+	size_t size;
+	int r = -1;
 
 	for (int a = 0; a < cc->nanims; a++) {
 		const struct anim *an = &cc->anims[a];
 
-		if (anims)
-			anims[a] = (struct ttoa_anim){an->name, an->loop ? TTOA_LOOP : 0,
-			                              (uint16_t)f, (uint16_t)an->n};
-		for (int k = 0; k <= an->n; k++) {
-			const struct frame *from, *to;
-			uint32_t c0 = ncell, p0 = npal;
-
-			if (k == an->n && !an->loop)
-				break;
-			from = &cc->frames[k == 0 ? 0 : an->first + k - 1];
-			to = &cc->frames[an->first + (k == an->n ? 0 : k)];
-			diff(cc, entries, from, to, cells, &ncell, pals, &npal);
-			if (frames)
-				frames[f] = (struct ttoa_frame){
-				    (uint16_t)(k == an->n ? 0 : to->ms), (uint16_t)(npal - p0),
-				    ncell - c0, c0, p0};
-			f++;
-		}
+		anims[a] = (struct ttoa_anim){an->name, an->loop ? TTOA_LOOP : 0,
+		                              (uint16_t)an->step0, (uint16_t)an->n};
 	}
-	out->nframes = f;
-	out->ncellchg = ncell;
-	out->npalchg = npal;
+	if (!(tiles = calloc((size_t)cc->ntiles * 8 * cc->bpp + 1, 1)))
+		return err_at(cc, 0, "out of memory");
+	for (int i = 0; i < cc->ntiles; i++)
+		for (int p = 0; p < 64; p++) {
+			unsigned bit = (unsigned)(p % 8 * cc->bpp);
+
+			tiles[(size_t)i * 8 * cc->bpp + p / 8 * cc->bpp + bit / 8] |=
+			    (uint8_t)(cc->tiles[i][p] << (8 - cc->bpp - bit % 8));
+		}
+	t.bpp = cc->bpp;
+	t.width = cc->w;
+	t.height = cc->h;
+	t.ntiles = cc->ntiles;
+	t.nanims = cc->nanims;
+	t.nframes = (int)cc->nsteps;
+	t.ncellchg = cc->ncellchg;
+	t.npalchg = cc->npalchg;
+	t.names_len = cc->names_len;
+	t.palette = cc->frames[0].pal;
+	t.tiles = tiles;
+	t.map = cc->frames[0].map;
+	t.anims = anims;
+	t.frames = cc->steps;
+	t.cellchg = cc->cellchg;
+	t.palchg = cc->palchg;
+	t.names = cc->names;
+	size = ttoa_size(&t);
+	if (!size || !(buf = aligned_alloc(8, size))) {
+		err_at(cc, 0, size ? "out of memory" : "drawing out of the limits");
+		goto out;
+	}
+	if (ttoa_write(&t, buf, size) < 0) {
+		err_at(cc, 0, "%s", t.err);
+		goto out;
+	}
+	*toa = buf;
+	*toa_len = size;
+	buf = NULL;
+	r = 0;
+out:
+	free(buf);
+	free(tiles);
+	return r;
 }
 
 static int build(struct cc *cc, const char *src, size_t len, void **toa,
                  size_t *toa_len) {
-	struct ttoa t = {0};
-	int palette = -1, base = -1, bpp, entries;
-	size_t cells, size;
-	uint8_t *tiles = NULL;
-	struct ttoa_anim *anims = NULL;
-	struct ttoa_frame *frames = NULL;
-	struct ttoa_cellchg *cellchg = NULL;
-	struct ttoa_palchg *palchg = NULL;
-	void *buf = NULL;
-	int r = -1;
+	int palette = -1, base = -1;
 
 	if (tconf_parse(src, len, cc->g) < 0)
 		return err_at(cc, cc->g->err_line, "%s", cc->g->err);
@@ -627,19 +717,10 @@ static int build(struct cc *cc, const char *src, size_t len, void **toa,
 	}
 	if (palette < 0 || base < 0)
 		return err_at(cc, 0, "%s missing", palette < 0 ? "palette" : "base");
-
-	cells = (size_t)cc->cols * cc->rows;
-	cc->px = malloc((size_t)cc->w * cc->h);
-	cc->tiles = malloc(sizeof(*cc->tiles) * TTOA_TILES_MAX);
-	cc->frames = calloc((size_t)cc->g->nblocks, sizeof(*cc->frames));
-	if (!cc->px || !cc->tiles || !cc->frames)
-		return err_at(cc, 0, "out of memory");
-	for (int i = 0; i < cc->g->nblocks; i++)
-		if (!(cc->frames[i].map = malloc(cells * sizeof(uint16_t))))
-			return err_at(cc, 0, "out of memory");
-
-	if (read_palette(cc, palette) < 0 ||
-	    read_frame(cc, base, NULL, &cc->frames[0]) < 0)
+	if (alloc_frames(cc, cc->g->nblocks) < 0 || read_palette(cc, palette) < 0)
+		return -1;
+	set_bpp(cc);
+	if (read_frame(cc, base, NULL, &cc->frames[0]) < 0)
 		return -1;
 	cc->nframes = 1;
 	for (int b = 0; b < cc->g->nblocks; b++) {
@@ -664,85 +745,131 @@ static int build(struct cc *cc, const char *src, size_t len, void **toa,
 	for (int a = 0; a < cc->nanims; a++)
 		if (cc->anims[a].n == 0)
 			return err_at(cc, cc->anims[a].line, "animation without frames");
+	for (int a = 0; a < cc->nanims; a++) {
+		struct anim *an = &cc->anims[a];
 
-	entries = cc->npal;
-	bpp = entries <= 2 ? 1 : entries <= 4 ? 2 : entries <= 16 ? 4 : 8;
-	entries = 1 << bpp;
-	steps(cc, entries, &t, NULL, NULL, NULL, NULL);
-	tiles = calloc((size_t)cc->ntiles * 8 * bpp + 1, 1);
-	anims = calloc((size_t)cc->nanims + 1, sizeof(*anims));
-	frames = calloc((size_t)t.nframes + 1, sizeof(*frames));
-	cellchg = calloc((size_t)t.ncellchg + 1, sizeof(*cellchg));
-	palchg = calloc((size_t)t.npalchg + 1, sizeof(*palchg));
-	if (!tiles || !anims || !frames || !cellchg || !palchg) {
-		err_at(cc, 0, "out of memory");
-		goto out;
-	}
-	for (int i = 0; i < cc->ntiles; i++)
-		for (int p = 0; p < 64; p++) {
-			unsigned bit = (unsigned)(p % 8 * bpp);
+		an->step0 = (int)cc->nsteps;
+		for (int k = 0; k < an->n + an->loop; k++) {
+			const struct frame *from =
+			    &cc->frames[k == 0 ? 0 : an->first + k - 1];
+			const struct frame *to = &cc->frames[an->first + k % an->n];
 
-			tiles[(size_t)i * 8 * bpp + p / 8 * bpp + bit / 8] |=
-			    (uint8_t)(cc->tiles[i][p] << (8 - bpp - bit % 8));
+			if (step(cc, from, to, k == an->n ? 0 : to->ms) < 0)
+				return -1;
 		}
-	steps(cc, entries, &t, anims, frames, cellchg, palchg);
-	t.bpp = bpp;
-	t.width = cc->w;
-	t.height = cc->h;
-	t.ntiles = cc->ntiles;
-	t.nanims = cc->nanims;
-	t.names_len = cc->names_len;
-	t.palette = cc->frames[0].pal;
-	t.tiles = tiles;
-	t.map = cc->frames[0].map;
-	t.anims = anims;
-	t.frames = frames;
-	t.cellchg = cellchg;
-	t.palchg = palchg;
-	t.names = cc->names;
-	size = ttoa_size(&t);
-	if (!size || !(buf = aligned_alloc(8, size))) {
-		err_at(cc, 0, size ? "out of memory" : "drawing out of the limits");
-		goto out;
 	}
-	if (ttoa_write(&t, buf, size) < 0) {
-		err_at(cc, 0, "%s", t.err);
-		goto out;
-	}
-	*toa = buf;
-	*toa_len = size;
-	buf = NULL;
-	r = 0;
-out:
-	free(buf);
-	free(tiles);
-	free(anims);
-	free(frames);
-	free(cellchg);
-	free(palchg);
-	return r;
+	return emit(cc, toa, toa_len);
 }
 
-TTOA_API int ttoa_compile(const char *src, size_t len, ttoa_load_fn load,
-                          void *ctx, void **toa, size_t *toa_len, char *err) {
+static int toap_color(struct cc *cc, const struct ttoap *p,
+                      struct ttoa_color *c) {
+	if (c->kind == TTOA_NAMED && add_name(cc, p->names + c->ref, &c->ref) < 0)
+		return err_at(cc, 0, "names too long");
+	return 0;
+}
+
+static void merge(struct cc *cc, const struct ttoap *p, int frame) {
+	for (int y = 0; y < cc->h; y++)
+		for (int x = 0; x < cc->w; x++) {
+			uint8_t v = 0;
+
+			for (int l = 0; l < p->nlayers && !v; l++) {
+				const uint32_t *map = ttoap_map(p, frame, l);
+				uint32_t c, tile;
+				int tx, ty;
+
+				if (!map || p->layers[l].flags & TTOAP_HIDDEN)
+					continue;
+				c = map[y / 8 * cc->cols + x / 8];
+				if (!(tile = c & TTOAP_CELL_TILE))
+					continue;
+				tx = c & TTOAP_CELL_HFLIP ? 7 - x % 8 : x % 8;
+				ty = c & TTOAP_CELL_VFLIP ? 7 - y % 8 : y % 8;
+				v = ttoap_tile(p, tile)[ty * 8 + tx];
+			}
+			cc->px[y * cc->w + x] = v;
+		}
+}
+
+static int toap_frame(struct cc *cc, const struct ttoap *p, int k,
+                      struct frame *f) {
+	const struct ttoap_frame *fr = &p->frames[k];
+
+	memcpy(f->pal, cc->pal, sizeof(f->pal));
+	f->ms = fr->duration;
+	for (uint32_t i = fr->pal_first; i < fr->pal_first + fr->npal; i++) {
+		struct ttoa_color c = p->palchg[i].color;
+
+		if (toap_color(cc, p, &c) < 0)
+			return -1;
+		f->pal[p->palchg[i].entry] = c;
+	}
+	merge(cc, p, k);
+	return map_picture(cc, 0, f->map);
+}
+
+static int build_toap(struct cc *cc, const struct ttoap *p, void **toa,
+                      size_t *toa_len) {
+	struct frame *base, *first, *prev, *cur;
+
+	cc->w = p->width;
+	cc->h = p->height;
+	cc->cols = p->cols;
+	cc->rows = p->rows;
+	if (alloc_frames(cc, 4) < 0)
+		return -1;
+	base = &cc->frames[0];
+	first = &cc->frames[1];
+	cc->npal = p->npal;
+	for (int e = 0; e < p->npal; e++) {
+		cc->pal[e] = p->palette[e];
+		if (toap_color(cc, p, &cc->pal[e]) < 0)
+			return -1;
+	}
+	set_bpp(cc);
+	if (toap_frame(cc, p, 0, base) < 0)
+		return -1;
+	for (int a = 0; a < p->nanims; a++) {
+		const struct ttoa_anim *pa = &p->anims[a];
+		struct anim *an = &cc->anims[cc->nanims++];
+
+		if (add_name(cc, p->names + pa->name, &an->name) < 0)
+			return err_at(cc, 0, "names too long");
+		an->loop = pa->flags & TTOA_LOOP;
+		an->n = pa->nframes;
+		an->step0 = (int)cc->nsteps;
+		prev = base;
+		for (int k = 0; k < pa->nframes; k++) {
+			cur = k == 0                   ? first
+			      : prev == &cc->frames[2] ? &cc->frames[3]
+			                               : &cc->frames[2];
+			if (toap_frame(cc, p, pa->first + k, cur) < 0 ||
+			    step(cc, prev, cur, cur->ms) < 0)
+				return -1;
+			prev = cur;
+		}
+		if (an->loop && step(cc, prev, first, 0) < 0)
+			return -1;
+	}
+	return emit(cc, toa, toa_len);
+}
+
+static struct cc *cc_new(char *err) {
 	struct cc *cc = calloc(1, sizeof(*cc));
-	int r;
 
 	if (!cc) {
 		snprintf(err, TTOA_ERR_MAX, "out of memory");
-		return -1;
+		return NULL;
 	}
 	cc->err = err;
-	cc->load = load;
-	cc->ctx = ctx;
 	cc->npal = 1;
 	memset(cc->index, -1, sizeof(cc->index));
-	if (!(cc->g = malloc(sizeof(*cc->g))))
-		r = err_at(cc, 0, "out of memory");
-	else
-		r = build(cc, src, len, toa, toa_len);
+	return cc;
+}
+
+static void cc_free(struct cc *cc) {
 	if (cc->frames)
-		for (int i = 0; i < cc->g->nblocks; i++)
+		for (int i = 0; i < cc->nalloc; i++)
 			free(cc->frames[i].map);
 	for (int i = 0; i < cc->npngs; i++)
 		free(cc->pngs[i].rgba);
@@ -750,6 +877,37 @@ TTOA_API int ttoa_compile(const char *src, size_t len, ttoa_load_fn load,
 	free(cc->tiles);
 	free(cc->px);
 	free(cc->g);
+	free(cc->steps);
+	free(cc->cellchg);
+	free(cc->palchg);
 	free(cc);
+}
+
+TTOA_API int ttoa_compile(const char *src, size_t len, ttoa_load_fn load,
+                          void *ctx, void **toa, size_t *toa_len, char *err) {
+	struct cc *cc = cc_new(err);
+	int r;
+
+	if (!cc)
+		return -1;
+	cc->load = load;
+	cc->ctx = ctx;
+	if (!(cc->g = malloc(sizeof(*cc->g))))
+		r = err_at(cc, 0, "out of memory");
+	else
+		r = build(cc, src, len, toa, toa_len);
+	cc_free(cc);
+	return r;
+}
+
+TTOA_API int ttoap_build(const struct ttoap *p, void **toa, size_t *toa_len,
+                         char *err) {
+	struct cc *cc = cc_new(err);
+	int r;
+
+	if (!cc)
+		return -1;
+	r = build_toap(cc, p, toa, toa_len);
+	cc_free(cc);
 	return r;
 }

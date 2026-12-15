@@ -1,3 +1,5 @@
+#include "compile.c"
+#include "png.c"
 #include "test.h"
 #include "toa.c"
 #include "toap.c"
@@ -274,15 +276,27 @@ static void bounds(void) {
 		memcpy(b, good, good_len);
 		b[i / 8] ^= (uint8_t)(1u << i % 8);
 		if (ttoap_open(b, good_len, &t) == 0) {
+			void *toa = NULL;
+			size_t toa_len;
+			char e[TTOA_ERR_MAX];
+
 			opened++;
 			walk(&t);
+			if (ttoap_build(&t, &toa, &toa_len, e) == 0) {
+				struct ttoa o;
+
+				if (ttoa_open(toa, toa_len, &o) < 0)
+					refused = -1000000;
+				free(toa);
+			}
 		} else {
 			refused++;
 		}
 		free(b);
 	}
 	CHECK(refused > 0 && opened > 0 && opened + refused == (int)good_len * 8,
-	      "a bit flipped anywhere is opened or refused inside the buffer");
+	      "a bit flipped anywhere is opened or refused inside the buffer, and "
+	      "what opens builds a valid .toa");
 }
 
 static void writer(void) {
@@ -363,6 +377,277 @@ static void writer(void) {
 	CHECK(written(&p, NULL), "the same entry, changed in two frames");
 }
 
+#define W 10
+#define H 9
+
+static const char *const art[4][3][H] = {
+    {
+        {"kk........", "k.k.......", "..........", "....kkkk..", "....k..k..",
+         "....kkkk..", "..........", "..........", "........kk"},
+        {"aaaaaaaa..", "aaaaaaaa..", "ww........", "ww..wwww..", "..........",
+         "..........", "aaaaaaaaaa", "aaaaaaaaaa", "wwwwwwwwww"},
+        {"wwwwwwwwww", "wwwwwwwwww", "wwwwwwwwww", "wwwwwwwwww", "wwwwwwwwww",
+         "wwwwwwwwww", "wwwwwwwwww", "wwwwwwwwww", "wwwwwwwwww"},
+    },
+    {
+        {".kk.......", "k..k......", "..........", ".....kk...", "....k..k..",
+         ".....kk...", "..........", "..........", "kk........"},
+        {NULL},
+        {NULL},
+    },
+    {{NULL}, {NULL}, {NULL}},
+    {
+        {NULL},
+        {"a........a", ".a......a.", "..a....a..", "...a..a...", "....aa....",
+         "...w..w...", "..w....w..", ".w......w.", "w........w"},
+        {NULL},
+    },
+};
+
+static uint32_t art_maps[16][4];
+static uint8_t art_tiles[64][64];
+static uint32_t art_nmaps, art_ntiles;
+
+static uint32_t pack(const char *const rows[H], uint32_t flips) {
+	uint32_t *m = art_maps[art_nmaps];
+
+	for (int c = 0; c < 4; c++) {
+		uint8_t b[64] = {0};
+		int any = 0;
+
+		for (int y = 0; y < 8; y++)
+			for (int x = 0; x < 8; x++) {
+				int px = c % 2 * 8 + x, py = c / 2 * 8 + y;
+				int sx = flips & TTOAP_CELL_HFLIP ? 7 - x : x;
+				int sy = flips & TTOAP_CELL_VFLIP ? 7 - y : y;
+				char ch = px < W && py < H ? rows[py][px] : '.';
+				uint8_t v = (uint8_t)(strchr(".kaw", ch) - ".kaw");
+
+				b[sy * 8 + sx] = v;
+				any |= v;
+			}
+		m[c] = 0;
+		if (any) {
+			memcpy(art_tiles[art_ntiles++], b, 64);
+			m[c] = art_ntiles | flips;
+		}
+	}
+	return ++art_nmaps;
+}
+
+static const char *const *const shown[4][3] = {
+    {art[0][0], art[0][1], art[0][2]},
+    {art[1][0], art[0][1], NULL},
+    {art[1][0], art[0][1], NULL},
+    {NULL, art[3][1], art[0][2]},
+};
+
+static char merged(int f, int y, int x, int sketch) {
+	for (int l = 0; l < 3; l++)
+		if (shown[f][l] && (l < 2 || sketch) && shown[f][l][y][x] != '.')
+			return shown[f][l][y][x];
+	return '.';
+}
+
+static size_t src_of(char *out, int sketch) {
+	static const char *const head[4] = {
+	    "size = 10 9\npalette {\n\t. = clear\n\tk = 101820\n"
+	    "\ta = accent ff9900\n\tw = color7 128 eeeeee\n}\nbase {\n",
+	    "anim {\n\tname = walk\n\tloop = yes\n}\nframe {\n\tms = 100\n",
+	    "frame {\n\tms = 50\n\tset = k ff0000\n",
+	    "anim {\n\tname = blink\n}\nframe {\n\tms = 200\n"
+	    "\tset = a color1 bf616a\n",
+	};
+	size_t n = 0;
+
+	for (int f = 0; f < 4; f++) {
+		n += (size_t)sprintf(out + n, "%s", head[f]);
+		for (int y = 0; f != 2 && y < H; y++) {
+			n += (size_t)sprintf(out + n, "\trow = ");
+			for (int x = 0; x < W; x++)
+				out[n++] = merged(f, y, x, sketch);
+			out[n++] = '\n';
+		}
+		n += (size_t)sprintf(out + n, "}\n");
+	}
+	return n;
+}
+
+static void builder(void) {
+	static const char bnames[] = "walk\0blink\0accent";
+	static const char btext[] = "Line\0Fill\0Sketch";
+	static const struct ttoa_color bpal[4] = {
+	    {0},
+	    {TTOA_FIXED, 255, 0x10, 0x18, 0x20, 0, 0},
+	    {TTOA_NAMED, 255, 0xff, 0x99, 0x00, 0, 11},
+	    {TTOA_TERMINAL, 128, 0xee, 0xee, 0xee, 0, 7},
+	};
+	static struct ttoap_layer blayers[3] = {
+	    {0, 0}, {5, TTOAP_LOCKED}, {10, TTOAP_HIDDEN}};
+	static const struct ttoa_anim banims[2] = {
+	    {0, TTOA_LOOP, 1, 2},
+	    {5, 0, 3, 1},
+	};
+	static const struct ttoap_frame bframes[4] = {
+	    {0, 0, 0}, {100, 0, 0}, {50, 1, 0}, {200, 1, 1}};
+	static const struct ttoa_palchg bpalchg[2] = {
+	    {1, 0, {TTOA_FIXED, 255, 0xff, 0, 0, 0, 0}},
+	    {2, 0, {TTOA_TERMINAL, 255, 0xbf, 0x61, 0x6a, 0, 1}},
+	};
+	uint32_t bcels[4][3];
+	static char src[4096];
+	void *a = NULL, *b = NULL, *buf;
+	size_t alen = 0, blen = 0, n;
+	struct ttoap p, o;
+	char e[TTOA_ERR_MAX];
+
+	bcels[0][0] = pack(art[0][0], 0);
+	bcels[0][1] = pack(art[0][1], TTOAP_CELL_HFLIP);
+	bcels[0][2] = pack(art[0][2], TTOAP_CELL_VFLIP);
+	bcels[1][0] = pack(art[1][0], TTOAP_CELL_HFLIP | TTOAP_CELL_VFLIP);
+	bcels[1][1] = bcels[0][1];
+	bcels[1][2] = 0;
+	memcpy(bcels[2], bcels[1], sizeof(bcels[1]));
+	bcels[3][0] = 0;
+	bcels[3][1] = pack(art[3][1], 0);
+	bcels[3][2] = bcels[0][2];
+	p = (struct ttoap){
+	    .width = W,
+	    .height = H,
+	    .npal = 4,
+	    .nlayers = 3,
+	    .nanims = 2,
+	    .nframes = 4,
+	    .npalchg = 2,
+	    .nmaps = art_nmaps,
+	    .ntiles = art_ntiles,
+	    .names_len = sizeof(bnames),
+	    .text_len = sizeof(btext),
+	    .palette = bpal,
+	    .layers = blayers,
+	    .anims = banims,
+	    .frames = bframes,
+	    .palchg = bpalchg,
+	    .cels = bcels[0],
+	    .maps = art_maps[0],
+	    .tiles = art_tiles[0],
+	    .names = bnames,
+	    .text = btext,
+	};
+	n = ttoap_size(&p);
+	buf = aligned_alloc(8, n);
+	CHECK(ttoap_write(&p, buf, n) == 0 && ttoap_open(buf, n, &o) == 0,
+	      "a drawing in layers, flipped tiles and shared maps is written");
+	n = src_of(src, 0);
+	CHECK(ttoa_compile(src, n, NULL, NULL, &a, &alen, e) == 0 &&
+	          ttoap_build(&o, &b, &blen, e) == 0 && alen == blen &&
+	          !memcmp(a, b, alen),
+	      "it builds into the same .toa as a .toas of its pictures merged");
+	free(a);
+	free(b);
+	free(buf);
+
+	blayers[2].flags = 0;
+	n = ttoap_size(&p);
+	buf = aligned_alloc(8, n);
+	CHECK(ttoap_write(&p, buf, n) == 0 && ttoap_open(buf, n, &o) == 0 &&
+	          ttoa_compile(src, src_of(src, 1), NULL, NULL, &a, &alen, e) ==
+	              0 &&
+	          ttoap_build(&o, &b, &blen, e) == 0 && alen == blen &&
+	          !memcmp(a, b, alen),
+	      "a hidden layer is left out, and shows when it is not hidden");
+	free(a);
+	free(b);
+	free(buf);
+}
+
+static void build_limits(void) {
+	enum { SIDE = 1024, CELLS = SIDE / 8 * (SIDE / 8) };
+	static const char ltext[] = "Layer";
+	static const struct ttoap_layer layer = {0, 0};
+	static const struct ttoa_color lpal[2] = {{0},
+	                                          {TTOA_FIXED, 255, 1, 2, 3, 0, 0}};
+	static const struct ttoap_frame base = {0, 0, 0};
+	uint32_t *lmaps = malloc(CELLS * sizeof(*lmaps)), cel = 1;
+	uint8_t *ltiles = calloc(CELLS, 64);
+	void *buf, *toa = NULL;
+	size_t n, toa_len;
+	struct ttoap p, o;
+	char e[TTOA_ERR_MAX];
+
+	for (uint32_t i = 0; i < CELLS; i++) {
+		uint8_t *t = ltiles + (size_t)i * 64;
+
+		t[0] = 1;
+		for (int bit = 0; bit < 14; bit++)
+			t[9 + bit] = (uint8_t)(i >> bit & 1);
+		lmaps[i] = i + 1;
+	}
+	p = (struct ttoap){
+	    .width = SIDE,
+	    .height = SIDE,
+	    .npal = 2,
+	    .nlayers = 1,
+	    .nframes = 1,
+	    .nmaps = 1,
+	    .ntiles = CELLS,
+	    .text_len = sizeof(ltext),
+	    .palette = lpal,
+	    .layers = &layer,
+	    .frames = &base,
+	    .cels = &cel,
+	    .maps = lmaps,
+	    .tiles = ltiles,
+	    .text = ltext,
+	};
+	n = ttoap_size(&p);
+	buf = aligned_alloc(8, n);
+	CHECK(ttoap_write(&p, buf, n) == 0 && ttoap_open(buf, n, &o) == 0 &&
+	          ttoap_build(&o, &toa, &toa_len, e) < 0 &&
+	          !strcmp(e, "more than 16383 distinct tiles"),
+	      "more distinct tiles than a .toa holds");
+	free(buf);
+	free(lmaps);
+	free(ltiles);
+
+	enum { HALF = 32767, ALL = 1 + 2 * HALF };
+	static const struct ttoa_anim two[2] = {
+	    {0, TTOA_LOOP, 1, HALF},
+	    {2, TTOA_LOOP, 1 + HALF, HALF},
+	};
+	struct ttoap_frame *fr = calloc(ALL, sizeof(*fr));
+	uint32_t *cels = calloc(ALL, sizeof(*cels));
+
+	for (int k = 1; k < ALL; k++)
+		fr[k].duration = 10;
+	p = (struct ttoap){
+	    .width = 8,
+	    .height = 8,
+	    .npal = 2,
+	    .nlayers = 1,
+	    .nanims = 2,
+	    .nframes = ALL,
+	    .names_len = 4,
+	    .text_len = sizeof(ltext),
+	    .palette = lpal,
+	    .layers = &layer,
+	    .anims = two,
+	    .frames = fr,
+	    .cels = cels,
+	    .names = "a\0b",
+	    .text = ltext,
+	};
+	n = ttoap_size(&p);
+	buf = aligned_alloc(8, n);
+	CHECK(ttoap_write(&p, buf, n) == 0 && ttoap_open(buf, n, &o) == 0 &&
+	          ttoap_build(&o, &toa, &toa_len, e) < 0 &&
+	          !strcmp(e, "more than 65535 frames"),
+	      "more frames than a .toa holds, with the steps back of the loops");
+	free(buf);
+	free(fr);
+	free(cels);
+}
+
 int main(void) {
 	struct ttoap p = sample();
 
@@ -399,6 +684,8 @@ int main(void) {
 	reader();
 	bounds();
 	writer();
+	builder();
+	build_limits();
 	free(good);
 	free(bad);
 	return test_summary();

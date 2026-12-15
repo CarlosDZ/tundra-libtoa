@@ -76,9 +76,16 @@ $(TEST_BUILD)/tools/mkpng: tests/tools/mkpng.c tests/unit/png-encode.h
 	@mkdir -p $(dir $@)
 	$(CC) $(TUNDRA_STD) $(CFLAGS) -Itests/unit -o $@ $<
 
+$(TEST_BUILD)/tools/mktoap: tests/tools/mktoap.c include/tundra/toa.h $(TARGET)
+	@mkdir -p $(dir $@)
+	$(CC) $(TUNDRA_STD) $(CFLAGS) -Iinclude -o $@ $< \
+		-L$(BUILD) -Wl,-rpath,$(CURDIR)/$(BUILD) -ltundra-toa \
+		$(TUNDRA_LIBS) $(TEST_RPATH)
+
 CLI_ENV = LD_LIBRARY_PATH=$(CURDIR)/$(BUILD)$(if $(CONF_BUILD),:$(CONF_BUILD))
 
-check: check-unit $(TEST_BUILD)/abi/t-link $(CLI) $(TEST_BUILD)/tools/mkpng
+check: check-unit $(TEST_BUILD)/abi/t-link $(CLI) $(TEST_BUILD)/tools/mkpng \
+		$(TEST_BUILD)/tools/mktoap
 	@echo "# $(TEST_BUILD)/abi/t-link"; $(TEST_ENV) $(TEST_BUILD)/abi/t-link $(VERSION)
 	@sh tests/abi/symbols.sh $(TARGET)
 	@echo "# tests/cli/t-toa.sh"; $(CLI_ENV) sh tests/cli/t-toa.sh $(VERSION)

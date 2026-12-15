@@ -71,6 +71,11 @@ int main(int argc, char **argv) {
 	          ttoap_open(pbuf, plen, &pr) == 0 &&
 	          ttoap_map(&pr, 0, 0)[0] == cell && ttoap_tile(&pr, 1)[0] == 1,
 	      "a .toap is written and opened through the shared library");
+	CHECK(ttoap_build(&pr, &cbuf, &clen, err) == 0 &&
+	          ttoa_open(cbuf, clen, &r) == 0 && r.ntiles == 1 &&
+	          r.map[0] == 1 && ttoa_pixel(ttoa_tile(&r, 1), r.bpp, 0, 7) == 1,
+	      "and built into a .toa, its flipped tile stored as it shows");
+	free(cbuf);
 	free(pbuf);
 	free(buf);
 	return test_summary();

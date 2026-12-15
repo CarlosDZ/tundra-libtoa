@@ -177,6 +177,8 @@ size_t ttoap_size(const struct ttoap *p);
 
 int ttoap_write(struct ttoap *p, void *buf, size_t len);
 
+int ttoap_build(const struct ttoap *p, void **toa, size_t *toa_len, char *err);
+
 static inline const uint32_t *ttoap_map(const struct ttoap *p, int frame,
                                         int layer) {
 	uint32_t m = p->cels[(size_t)frame * (size_t)p->nlayers + (size_t)layer];

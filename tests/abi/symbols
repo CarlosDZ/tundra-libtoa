@@ -5,3 +5,6 @@ ttoa_size
 ttoa_step
 ttoa_version
 ttoa_write
+ttoap_open
+ttoap_size
+ttoap_write

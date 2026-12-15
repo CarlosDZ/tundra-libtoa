@@ -40,6 +40,38 @@ int main(int argc, char **argv) {
 	          ttoa_open(cbuf, clen, &r) == 0 && r.bpp == 1 && r.ntiles == 0,
 	      "a source is compiled through the shared library");
 	free(cbuf);
+
+	static const char text[] = "Layer";
+	static const struct ttoap_layer layer = {0, 0};
+	static const struct ttoap_frame base = {0, 0, 0};
+	static const uint32_t cel = 1, cell = 1 | TTOAP_CELL_VFLIP;
+	static const uint8_t pixels[64] = {1};
+	struct ttoap p = {
+	    .width = 8,
+	    .height = 8,
+	    .npal = 2,
+	    .nlayers = 1,
+	    .nframes = 1,
+	    .nmaps = 1,
+	    .ntiles = 1,
+	    .text_len = sizeof(text),
+	    .palette = palette,
+	    .layers = &layer,
+	    .frames = &base,
+	    .cels = &cel,
+	    .maps = &cell,
+	    .tiles = pixels,
+	    .text = text,
+	};
+	struct ttoap pr;
+	size_t plen = ttoap_size(&p);
+	void *pbuf = aligned_alloc(8, plen);
+
+	CHECK(plen == 168 && ttoap_write(&p, pbuf, plen) == 0 &&
+	          ttoap_open(pbuf, plen, &pr) == 0 &&
+	          ttoap_map(&pr, 0, 0)[0] == cell && ttoap_tile(&pr, 1)[0] == 1,
+	      "a .toap is written and opened through the shared library");
+	free(pbuf);
 	free(buf);
 	return test_summary();
 }

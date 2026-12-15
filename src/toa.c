@@ -39,16 +39,14 @@ enum {
 	NSECT
 };
 
-static int fail(char *err, const char *fmt, ...) {
+int toa_fail(char *err, const char *fmt, ...) {
 	va_list ap;
 
 	va_start(ap, fmt);
-	vsnprintf(err, sizeof(((struct ttoa *)0)->err), fmt, ap);
+	vsnprintf(err, TTOA_ERR_MAX, fmt, ap);
 	va_end(ap);
 	return -1;
 }
-
-static size_t pad8(size_t n) { return (n + 7) & ~(size_t)7; }
 
 static const char *limits(const struct ttoa *t) {
 	if (t->bpp != 1 && t->bpp != 2 && t->bpp != 4 && t->bpp != 8)
@@ -81,16 +79,16 @@ static size_t layout(const struct ttoa *t, size_t off[NSECT],
 	len[S_NAMES] = t->names_len;
 	for (int i = 0; i < NSECT; i++) {
 		off[i] = pos;
-		pos += pad8(len[i]);
+		pos += toa_pad8(len[i]);
 	}
 	return pos;
 }
 
-static int name_ok(const struct ttoa *t, size_t off) {
-	return off < t->names_len && (off == 0 || t->names[off - 1] == '\0');
+int toa_name_ok(const char *names, size_t len, size_t off) {
+	return off < len && (off == 0 || names[off - 1] == '\0');
 }
 
-static int color_ok(const struct ttoa *t, const struct ttoa_color *c) {
+int toa_color_ok(const char *names, size_t len, const struct ttoa_color *c) {
 	if (c->reserved)
 		return 0;
 	switch (c->kind) {
@@ -99,9 +97,17 @@ static int color_ok(const struct ttoa *t, const struct ttoa_color *c) {
 	case TTOA_TERMINAL:
 		return c->ref <= 15;
 	case TTOA_NAMED:
-		return name_ok(t, c->ref);
+		return toa_name_ok(names, len, c->ref);
 	}
 	return 0;
+}
+
+static int name_ok(const struct ttoa *t, size_t off) {
+	return toa_name_ok(t->names, t->names_len, off);
+}
+
+static int color_ok(const struct ttoa *t, const struct ttoa_color *c) {
+	return toa_color_ok(t->names, t->names_len, c);
 }
 
 static int cell_ok(const struct ttoa *t, uint16_t v) {
@@ -110,21 +116,21 @@ static int cell_ok(const struct ttoa *t, uint16_t v) {
 	return tile == 0 ? v == 0 : tile <= t->ntiles;
 }
 
-static int check_names(struct ttoa *t) {
+int toa_check_names(const char *names, size_t len, char *err) {
 	size_t start = 0;
 
-	if (t->names_len == 0)
+	if (len == 0)
 		return 0;
-	if (t->names[t->names_len - 1] != '\0')
-		return fail(t->err, "names not NUL-terminated");
-	for (size_t i = 0; i < t->names_len; i++) {
-		if (t->names[i] != '\0') {
-			if (!name_char(t->names[i]))
-				return fail(t->err, "name at %zu: invalid character", start);
+	if (names[len - 1] != '\0')
+		return toa_fail(err, "names not NUL-terminated");
+	for (size_t i = 0; i < len; i++) {
+		if (names[i] != '\0') {
+			if (!name_char(names[i]))
+				return toa_fail(err, "name at %zu: invalid character", start);
 			continue;
 		}
 		if (i == start || i - start > TTOA_NAME_MAX)
-			return fail(t->err, "name at %zu: not 1 to 31 bytes", start);
+			return toa_fail(err, "name at %zu: not 1 to 31 bytes", start);
 		start = i + 1;
 	}
 	return 0;
@@ -134,17 +140,17 @@ static int check_palette(struct ttoa *t) {
 	static const struct ttoa_color clear;
 
 	if (memcmp(&t->palette[0], &clear, sizeof(clear)) != 0)
-		return fail(t->err, "palette entry 0 not transparent");
+		return toa_fail(t->err, "palette entry 0 not transparent");
 	for (int i = 1; i < 1 << t->bpp; i++)
 		if (!color_ok(t, &t->palette[i]))
-			return fail(t->err, "palette entry %d: invalid color", i);
+			return toa_fail(t->err, "palette entry %d: invalid color", i);
 	return 0;
 }
 
 static int check_map(struct ttoa *t) {
 	for (int i = 0; i < t->cols * t->rows; i++)
 		if (!cell_ok(t, t->map[i]))
-			return fail(t->err, "map cell %d: invalid value", i);
+			return toa_fail(t->err, "map cell %d: invalid value", i);
 	return 0;
 }
 
@@ -157,31 +163,32 @@ static int check_anims(struct ttoa *t) {
 		int steps = an->nframes + (an->flags & TTOA_LOOP);
 
 		if (!name_ok(t, an->name))
-			return fail(t->err, "animation %d: invalid name", a);
+			return toa_fail(t->err, "animation %d: invalid name", a);
 		for (int b = 0; b < a; b++)
 			if (!strcmp(t->names + t->anims[b].name, t->names + an->name))
-				return fail(t->err, "animation %d: repeated name", a);
+				return toa_fail(t->err, "animation %d: repeated name", a);
 		if (an->flags & ~TTOA_LOOP)
-			return fail(t->err, "animation %d: unknown flags", a);
+			return toa_fail(t->err, "animation %d: unknown flags", a);
 		if (an->nframes == 0 || an->first != f || steps > t->nframes - f)
-			return fail(t->err, "animation %d: frames out of place", a);
+			return toa_fail(t->err, "animation %d: frames out of place", a);
 		for (int k = 0; k < steps; k++) {
 			const struct ttoa_frame *fr = &t->frames[f + k];
 
 			if ((fr->duration == 0) != (k == an->nframes))
-				return fail(t->err, "frame %d: invalid duration", f + k);
+				return toa_fail(t->err, "frame %d: invalid duration", f + k);
 			if (fr->cell_first != cells || fr->ncell > t->ncellchg - cells ||
 			    fr->pal_first != pals || fr->npal > t->npalchg - pals)
-				return fail(t->err, "frame %d: changes out of place", f + k);
+				return toa_fail(t->err, "frame %d: changes out of place",
+				                f + k);
 			cells += fr->ncell;
 			pals += fr->npal;
 		}
 		f += steps;
 	}
 	if (f != t->nframes)
-		return fail(t->err, "frames outside the animations");
+		return toa_fail(t->err, "frames outside the animations");
 	if (cells != t->ncellchg || pals != t->npalchg)
-		return fail(t->err, "changes outside the frames");
+		return toa_fail(t->err, "changes outside the frames");
 	return 0;
 }
 
@@ -189,13 +196,13 @@ static int check_changes(struct ttoa *t) {
 	for (uint32_t i = 0; i < t->ncellchg; i++)
 		if (t->cellchg[i].cell >= t->cols * t->rows ||
 		    !cell_ok(t, t->cellchg[i].value))
-			return fail(t->err, "cell change %u: invalid", i);
+			return toa_fail(t->err, "cell change %u: invalid", i);
 	for (uint32_t i = 0; i < t->npalchg; i++) {
 		const struct ttoa_palchg *c = &t->palchg[i];
 
 		if (c->entry == 0 || c->entry >= 1 << t->bpp || c->reserved ||
 		    !color_ok(t, &c->color))
-			return fail(t->err, "palette change %u: invalid", i);
+			return toa_fail(t->err, "palette change %u: invalid", i);
 	}
 	return 0;
 }
@@ -206,14 +213,14 @@ static int check(const uint8_t *p, size_t len, struct ttoa *t) {
 	const char *e;
 
 	if ((uintptr_t)p % 8)
-		return fail(t->err, "buffer not aligned to 8 bytes");
+		return toa_fail(t->err, "buffer not aligned to 8 bytes");
 	if (len < sizeof(h))
-		return fail(t->err, "file too short");
+		return toa_fail(t->err, "file too short");
 	memcpy(&h, p, sizeof(h));
 	if (memcmp(h.magic, "TOA", 3) != 0)
-		return fail(t->err, "not a toa file");
+		return toa_fail(t->err, "not a toa file");
 	if (h.format != TTOA_FORMAT)
-		return fail(t->err, "format %d not supported", h.format);
+		return toa_fail(t->err, "format %d not supported", h.format);
 	t->bpp = h.bpp;
 	t->width = h.width;
 	t->height = h.height;
@@ -226,14 +233,14 @@ static int check(const uint8_t *p, size_t len, struct ttoa *t) {
 	t->npalchg = h.npalchg;
 	t->names_len = h.names_len;
 	if ((e = limits(t)))
-		return fail(t->err, "%s", e);
+		return toa_fail(t->err, "%s", e);
 	size = layout(t, off, sl);
 	if (len != size)
-		return fail(t->err, "%zu bytes, %zu expected", len, size);
+		return toa_fail(t->err, "%zu bytes, %zu expected", len, size);
 	for (int i = 0; i < NSECT; i++)
-		for (size_t j = off[i] + sl[i]; j < off[i] + pad8(sl[i]); j++)
+		for (size_t j = off[i] + sl[i]; j < off[i] + toa_pad8(sl[i]); j++)
 			if (p[j])
-				return fail(t->err, "padding not zero");
+				return toa_fail(t->err, "padding not zero");
 	t->palette = (const void *)(p + off[S_PALETTE]);
 	t->tiles = p + off[S_TILES];
 	t->map = (const void *)(p + off[S_MAP]);
@@ -242,8 +249,9 @@ static int check(const uint8_t *p, size_t len, struct ttoa *t) {
 	t->cellchg = (const void *)(p + off[S_CELLCHG]);
 	t->palchg = (const void *)(p + off[S_PALCHG]);
 	t->names = (const char *)(p + off[S_NAMES]);
-	if (check_names(t) < 0 || check_palette(t) < 0 || check_map(t) < 0 ||
-	    check_anims(t) < 0 || check_changes(t) < 0)
+	if (toa_check_names(t->names, t->names_len, t->err) < 0 ||
+	    check_palette(t) < 0 || check_map(t) < 0 || check_anims(t) < 0 ||
+	    check_changes(t) < 0)
 		return -1;
 	return 0;
 }
@@ -280,12 +288,12 @@ TTOA_API int ttoa_write(struct ttoa *t, void *buf, size_t len) {
 	c.cols = (t->width + 7) / 8;
 	c.rows = (t->height + 7) / 8;
 	if ((e = limits(&c)))
-		return fail(t->err, "%s", e);
+		return toa_fail(t->err, "%s", e);
 	size = layout(&c, off, sl);
 	if ((uintptr_t)p % 8)
-		return fail(t->err, "buffer not aligned to 8 bytes");
+		return toa_fail(t->err, "buffer not aligned to 8 bytes");
 	if (len < size)
-		return fail(t->err, "buffer of %zu bytes, %zu needed", len, size);
+		return toa_fail(t->err, "buffer of %zu bytes, %zu needed", len, size);
 
 	const void *src[NSECT] = {
 	    [S_PALETTE] = t->palette, [S_TILES] = t->tiles,
@@ -309,7 +317,7 @@ TTOA_API int ttoa_write(struct ttoa *t, void *buf, size_t len) {
 
 	for (int i = 0; i < NSECT; i++)
 		if (sl[i] && !src[i])
-			return fail(t->err, "section %d missing", i);
+			return toa_fail(t->err, "section %d missing", i);
 	memset(p, 0, size);
 	memcpy(p, &h, sizeof(h));
 	for (int i = 0; i < NSECT; i++)

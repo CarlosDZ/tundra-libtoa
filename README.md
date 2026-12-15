@@ -7,7 +7,9 @@ A drawing is a palette, 8x8 tiles stored once and a map of those tiles; its
 animations change cells of the map and palette entries. The library reads a
 `.toa` in place, without allocating or copying: after `ttoa_open` has checked
 it, every index in it is in range. It also compiles `.toas` sources, written by
-hand, into `.toa` files; the `toa` command does it from the terminal.
+hand, into `.toa` files; the `toa` command does it from the terminal. And it
+reads and writes `.toap` files, the work files of the editor Tessel, with their
+layers.
 
 ## Requirements
 
@@ -38,6 +40,8 @@ Link with `-ltundra-toa`.
 | `ttoa_step` | Applies a frame to a map and a palette of the caller, copies of `map` and `palette` at the start of an animation |
 | `ttoa_paint` | Paints a map into a palette entry per pixel, `width` by `height` |
 | `ttoa_tile`, `ttoa_pixel` | Inline: a tile, and the palette entry of one of its pixels |
+| `ttoap_open`, `ttoap_size`, `ttoap_write` | The same for a `.toap` and its `struct ttoap` |
+| `ttoap_map`, `ttoap_tile` | Inline: the map of a layer in a frame, `NULL` if the layer is empty there, and a tile |
 | `ttoa_version` | Version of the library |
 
 ## The toa command
@@ -141,6 +145,39 @@ distinct tile once, flipped ones included, and keeps in each frame only what
 changes. Rows are up to 255 pixels, of `[A-Za-z0-9_.-]`, with up to 512 lines
 with a value and 128 blocks per file: the limits of tundra-libconf.
 
+## The .toap format
+
+Version 1, little-endian, laid out as the `.toa`: a header of 48 bytes and then
+the sections, always in this order, each padded with zeros to a multiple of 8
+bytes. The file is exactly as long as they add up to.
+
+| Section | Contents | Bytes |
+|---------|----------|-------|
+| Header | `"TOAP"`, format (`u8`) and a zero byte; colors, width, height, layers, animations, frames, ramps, references and names length (`u16`); palette changes, maps, tiles, ramp entries and text length (`u32`); 4 zero bytes | 48 |
+| Palette | `struct ttoa_color` | 8 × colors |
+| Layers | `struct ttoap_layer`: a name in the text and its flags | 8 × layers |
+| Animations | `struct ttoa_anim` | 8 × animations |
+| Frames | `struct ttoap_frame`: duration and palette changes | 8 × frames |
+| Palette changes | `struct ttoa_palchg` | 12 × palette changes |
+| Cels | For each frame, the map of each layer (`u32`, from 1; 0 if the layer is empty there) | 4 × frames × layers |
+| Maps | A cell per tile of the drawing, row by row (`u32`) | 4 × cols × rows × maps |
+| Tiles | From tile 1: a palette entry per pixel, row by row | 64 × tiles |
+| Ramps | `struct ttoap_ramp`: a name in the text and its entries | 12 × ramps |
+| Ramp entries | Palette entries (`u8`) | ramp entries |
+| References | Paths of reference images, in the text (`u32`) | 4 × references |
+| Names | As in the `.toa`: animations and colors of the theme | names length |
+| Text | NUL-terminated UTF-8, one after another | text length |
+
+| Rule | |
+|------|-|
+| Palette | 1 to 256 colors, as those of the `.toa`; entry 0 transparent |
+| Cell | Bits 0 to 29, the tile; bit 30, flipped horizontally; bit 31, vertically. 0 is an empty cell |
+| Layers | The first one is on top. Flags: 1, hidden; 2, locked |
+| Frames | Frame 0 is the base, without duration or palette changes. Each animation takes its frames right after those of the previous one. The palette changes of a frame apply to the palette of the base, as `set` in a `.toas`, each entry once |
+| Maps | A map may serve several cels |
+| Text | Each 1 to 4095 bytes of UTF-8 without control characters; names of layers and ramps up to 63 |
+| Limits | 1 to 2048 pixels a side; 1 to 256 layers; 255 animations; 65535 frames, the base included; 256 ramps of 1 to 256 entries; 256 references |
+
 ## Build and install
 
 ```
@@ -152,9 +189,9 @@ make install
 Installs `toa`, `libtundra-toa.so.0`, the `libtundra-toa.so` link and
 `<tundra/toa.h>`. `make check` runs the unit tests with ASan and UBSan, a
 program linked to the shared library and the list of exported symbols
-(`tests/abi/symbols`). The unit tests also cut a `.toa` at every length and
-flip every bit of it, and change every byte of a `.toas` and of a PNG: each one
-is opened, compiled or refused without reading outside its buffer. A shell
+(`tests/abi/symbols`). The unit tests also cut a `.toa` and a `.toap` at every
+length and flip every bit of them, and change every byte of a `.toas` and of a
+PNG: each one is opened, compiled or refused without reading outside its buffer. A shell
 script runs the command.
 
 A built checkout of tundra-libconf next to this one, `../tundra-libconf`, is

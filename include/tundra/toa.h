@@ -107,6 +107,87 @@ static inline unsigned ttoa_pixel(const uint8_t *tile, int bpp, int x, int y) {
 	return (tile[y * bpp + bit / 8] >> (8 - bpp - bit % 8)) & ((1u << bpp) - 1);
 }
 
+#define TTOAP_FORMAT 1
+
+#define TTOAP_PALETTE_MAX 256
+#define TTOAP_LAYERS_MAX 256
+#define TTOAP_RAMPS_MAX 256
+#define TTOAP_REFS_MAX 256
+#define TTOAP_LABEL_MAX 63
+#define TTOAP_TEXT_MAX 4095
+
+#define TTOAP_CELL_TILE 0x3fffffffu
+#define TTOAP_CELL_HFLIP 0x40000000u
+#define TTOAP_CELL_VFLIP 0x80000000u
+
+#define TTOAP_HIDDEN 1
+#define TTOAP_LOCKED 2
+
+struct ttoap_layer {
+	uint32_t name;
+	uint32_t flags;
+};
+
+struct ttoap_frame {
+	uint16_t duration;
+	uint16_t npal;
+	uint32_t pal_first;
+};
+
+struct ttoap_ramp {
+	uint32_t name;
+	uint32_t first;
+	uint32_t n;
+};
+
+struct ttoap {
+	int width, height;
+	int cols, rows;
+	int npal;
+	int nlayers;
+	int nanims;
+	int nframes;
+	int nramps;
+	int nrefs;
+	uint32_t npalchg;
+	uint32_t nmaps;
+	uint32_t ntiles;
+	uint32_t nramp_entries;
+	size_t names_len;
+	size_t text_len;
+	const struct ttoa_color *palette;
+	const struct ttoap_layer *layers;
+	const struct ttoa_anim *anims;
+	const struct ttoap_frame *frames;
+	const struct ttoa_palchg *palchg;
+	const uint32_t *cels;
+	const uint32_t *maps;
+	const uint8_t *tiles;
+	const struct ttoap_ramp *ramps;
+	const uint8_t *ramp_entries;
+	const uint32_t *refs;
+	const char *names;
+	const char *text;
+	char err[TTOA_ERR_MAX];
+};
+
+int ttoap_open(const void *buf, size_t len, struct ttoap *p);
+
+size_t ttoap_size(const struct ttoap *p);
+
+int ttoap_write(struct ttoap *p, void *buf, size_t len);
+
+static inline const uint32_t *ttoap_map(const struct ttoap *p, int frame,
+                                        int layer) {
+	uint32_t m = p->cels[(size_t)frame * (size_t)p->nlayers + (size_t)layer];
+	return m ? p->maps + (size_t)(m - 1) * (size_t)p->cols * (size_t)p->rows
+	         : NULL;
+}
+
+static inline const uint8_t *ttoap_tile(const struct ttoap *p, uint32_t i) {
+	return p->tiles + (size_t)(i - 1) * 64;
+}
+
 #ifdef __cplusplus
 }
 #endif

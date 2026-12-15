@@ -676,7 +676,7 @@ static int emit(struct cc *cc, void **toa, size_t *toa_len) {
 	t.palchg = cc->palchg;
 	t.names = cc->names;
 	size = ttoa_size(&t);
-	if (!size || !(buf = aligned_alloc(8, size))) {
+	if (!size || !(buf = malloc(size))) {
 		err_at(cc, 0, size ? "out of memory" : "drawing out of the limits");
 		goto out;
 	}

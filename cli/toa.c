@@ -43,7 +43,7 @@ static void *read_file(const char *path, size_t *len) {
 		errno = S_ISREG(st.st_mode) ? EFBIG : EINVAL;
 		goto fail;
 	}
-	if (!(buf = aligned_alloc(8, ((size_t)st.st_size + 8) & ~(size_t)7)))
+	if (!(buf = malloc((size_t)st.st_size + 1)))
 		goto fail;
 	while (n < (size_t)st.st_size) {
 		ssize_t r = read(fd, buf + n, (size_t)st.st_size - n);

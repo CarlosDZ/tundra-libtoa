@@ -1,0 +1,46 @@
+size = 12 10
+
+palette {
+	. = clear
+	k = 101820
+	a = accent ff9900
+	t = color4 128 5e81ac
+}
+
+base {
+	row = ....kkkk....
+	row = ...kaaaak...
+	row = ..kaattaak..
+	row = ..kaattaak..
+	row = ...kaaaak...
+	row = ....kkkk....
+	row = ....k..k....
+	row = ...kk..kk...
+	row = ............
+	row = tttttttttttt
+}
+
+anim {
+	name = walk
+	loop = yes
+}
+
+frame {
+	ms = 100
+	row = ....kkkk....
+	row = ...kaaaak...
+	row = ..kaattaak..
+	row = ..kaattaak..
+	row = ...kaaaak...
+	row = ....kkkk....
+	row = ...k....k...
+	row = ..kk....kk..
+	row = ............
+	row = tttttttttttt
+}
+
+frame {
+	ms = 80
+	set = a color1 bf616a
+}
+

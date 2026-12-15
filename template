@@ -1,6 +1,6 @@
 # Template file for 'tundra-libtoa'
 pkgname=tundra-libtoa
-version=0.3
+version=0.4
 revision=0
 depends="tundra-libconf>=0.1_0"
 build_style=gnu-makefile

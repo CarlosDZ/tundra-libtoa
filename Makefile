@@ -90,7 +90,27 @@ check: check-unit $(TEST_BUILD)/abi/t-link $(CLI) $(TEST_BUILD)/tools/mkpng \
 	@sh tests/abi/symbols.sh $(TARGET)
 	@echo "# tests/cli/t-toa.sh"; $(CLI_ENV) sh tests/cli/t-toa.sh $(VERSION)
 
-.PHONY: all install uninstall clean check check-unit
+FUZZ_CC = clang
+FUZZ_TIME = 60
+FUZZ_BUILD = $(BUILD)/fuzz
+FUZZ_FLAGS = -g -O1 -fno-omit-frame-pointer -fno-sanitize-recover=all \
+             -fsanitize=fuzzer,address,undefined
+
+$(FUZZ_BUILD)/fuzz-toap: tests/fuzz/fuzz-toap.c $(SRCS) $(HDRS)
+	@mkdir -p $(dir $@)
+	$(FUZZ_CC) $(TUNDRA_STD) $(CPPFLAGS) $(FUZZ_FLAGS) $(TUNDRA_INC) \
+		-D_GNU_SOURCE -DTTOA_VERSION=\"$(VERSION)-fuzz\" -o $@ $< $(SRCS) \
+		$(TUNDRA_LIBS) $(TEST_RPATH)
+
+fuzz: $(FUZZ_BUILD)/fuzz-toap $(CLI) $(TEST_BUILD)/tools/mktoap
+	@rm -rf $(FUZZ_BUILD)/corpus && mkdir -p $(FUZZ_BUILD)/corpus
+	@$(CLI_ENV) $(CLI) build tests/fuzz/seed.toas -o $(FUZZ_BUILD)/seed.toa
+	@$(TEST_BUILD)/tools/mktoap $(FUZZ_BUILD)/seed.toa \
+		$(FUZZ_BUILD)/corpus/seed.toap
+	$(FUZZ_BUILD)/fuzz-toap -max_total_time=$(FUZZ_TIME) -max_len=4096 \
+		$(FUZZ_BUILD)/corpus
+
+.PHONY: all install uninstall clean check check-unit fuzz
 
 PREFIX ?= /usr
 DESTDIR ?=

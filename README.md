@@ -198,7 +198,9 @@ Installs `toa`, `libtundra-toa.so.0`, the `libtundra-toa.so` link and
 program linked to the shared library and the list of exported symbols
 (`tests/abi/symbols`). The unit tests also cut a `.toa` and a `.toap` at every
 length and flip every bit of them, and change every byte of a `.toas` and of a
-PNG: each one is opened, compiled or refused without reading outside its buffer. A shell
+PNG: each one is opened, compiled or refused without reading outside its buffer.
+`make fuzz` runs the reader and the builder of `.toap` under libFuzzer, built
+with clang, for a minute (`FUZZ_TIME`), from a `.toap` of `tests/fuzz/seed.toas`. A shell
 script runs the command.
 
 A built checkout of tundra-libconf next to this one, `../tundra-libconf`, is
